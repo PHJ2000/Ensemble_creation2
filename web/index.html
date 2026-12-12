@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>소리이음</title>
+  <link rel="icon" href="/web/mark.svg">
+  <link rel="stylesheet" href="/web/desk.css">
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <div class="brand"><img src="/web/mark.svg" alt="" width="40" height="40"><h1 data-t="brand"></h1><span data-t="tagline"></span></div>
+      <div class="links">
+        <span class="status" data-t="local"></span>
+        <select id="language" data-l="language"><option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option></select>
+        <button id="guide" data-t="guide"></button>
+      </div>
+      <div class="actions">
+        <input id="project" hidden type="file" accept=".json,application/json">
+        <button id="open" data-i="folder"><span data-t="open"></span></button>
+        <button class="primary" id="export" data-i="down"><span data-t="export"></span></button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="column">
+      <section class="source card" id="source" aria-labelledby="sourceTitle">
+        <div class="row start">
+          <h2 id="sourceTitle" data-t="source"></h2>
+          <select id="demo" data-l="demo"></select>
+          <input type="file" hidden id="audioInput" accept="audio/*">
+          <button id="upload" data-i="upload"><span data-t="upload"></span></button>
+          <button id="mic" data-i="mic"><span data-t="microphone"></span></button>
+        </div>
+        <p class="sub" data-t="inputHint"></p>
+        <div class="player">
+          <div class="row">
+            <b id="title"></b><span id="meta"></span>
+            <button id="clear" data-l="clear" data-i="trash"></button>
+          </div>
+          <div class="sound">
+            <canvas id="wave" height="150" width="1500" aria-hidden="true"></canvas>
+            <i id="cursor"></i>
+            <input type="range" id="seek" data-l="seek" min="0" step="1" max="10000" value="0">
+          </div>
+          <div class="transport">
+            <button data-l="play" id="play"></button>
+            <span id="clock">00:00 / 00:00</span>
+            <div class="switch"><button id="original" data-t="source"></button><button id="mix" data-t="mix"></button></div>
+            <button class="listen" id="listen" data-i="music"><span data-t="audition"></span></button>
+          </div>
+        </div>
+        <audio id="player" preload="metadata"></audio>
+        <div class="analysis">
+          <label><span data-t="mode"></span><select id="mode"><option value="auto" data-t="auto"></option><option value="melody" data-t="melody"></option><option value="rhythm" data-t="rhythm"></option></select></label>
+          <label class="scale"><span data-t="strength"></span><input id="strength" type="range" value="45"><output for="strength" id="strengthVal"></output></label>
+          <button id="analyze" data-i="redo"><span data-t="analyze"></span></button>
+        </div>
+        <p hidden id="clipped" data-t="clipped"></p>
+      </section>
+      <section class="card editor" id="editor" aria-labelledby="noteTitle">
+        <div class="row"><h2 id="noteTitle" data-t="roll"></h2><span id="summary"></span>
+          <button data-i="undo" id="undo" data-l="undo"></button><button data-i="redo" id="redo" data-l="redo"></button></div>
+        <div id="roll" role="group" data-l="roll"></div>
+        <div class="noteTools">
+          <div class="step"><button id="prev" data-l="prev" data-i="prev"></button><strong id="index"></strong><button id="next" data-i="next" data-l="next"></button></div>
+          <div class="noteFields">
+            <label><span data-t="pitch"></span><select id="pitch"></select></label>
+            <label><span data-t="onset"></span><input id="onset" type="number" min="0" step="1" inputmode="numeric" aria-describedby="ms"></label>
+            <label><span data-t="duration"></span><input id="duration" type="number" min="1" step="1" inputmode="numeric" aria-describedby="ms"></label>
+            <label><span data-t="velocity"></span><input id="velocity" type="number" min="1" max="127" inputmode="numeric"></label>
+          </div>
+          <span id="ms">ms</span>
+          <div class="edits"><button id="add" data-i="plus" data-l="add"></button><button id="delete" data-i="trash" data-l="delete"></button></div>
+        </div>
+        <p class="sub" data-t="noteHint"></p>
+      </section>
+    </div>
+    <aside class="card mix" id="mixer">
+      <div class="row"><h2 data-t="arrange"></h2><span id="state"></span></div>
+      <div class="styles" role="group" data-l="style">
+        <button id="folk" data-i="guitar"><span data-t="folk"></span></button>
+        <button id="pulse" data-i="pulse"><span data-t="pulse"></span></button>
+        <button id="air" data-i="air"><span data-t="air"></span></button>
+      </div>
+      <div class="settings">
+        <label>BPM<input type="number" id="bpm" min="50" max="200" inputmode="numeric"></label>
+        <label><span data-t="tonic"></span><select id="tonic"></select></label>
+        <label><span data-t="scale"></span><select id="scale"><option value="major" data-t="major"></option><option value="minor" data-t="minor"></option></select></label>
+      </div>
+      <p class="sub" data-t="estimated"></p>
+      <label class="scale"><span data-t="snap"></span><input type="range" id="snap" value="60"><output id="snapVal" for="snap"></output></label>
+      <div class="row layers"><h2 data-t="parts"></h2><button id="reset" data-t="reset"></button></div>
+      <div id="parts"></div>
+      <button id="preview" class="primary" data-i="play"><span data-t="audition"></span></button>
+    </aside>
+  </main>
+  <dialog id="dialog" aria-labelledby="modalTitle">
+    <div class="row"><h2 id="modalTitle"></h2><button data-l="close" id="close" data-i="close"></button></div>
+    <div id="body"></div>
+  </dialog>
+  <dialog id="busy" aria-labelledby="activity">
+    <div class="spinner"></div>
+    <h2 id="activity" role="status"></h2>
+    <div class="row"><button id="finish" data-t="stop" hidden class="primary"></button><button id="cancel" data-t="cancel"></button></div>
+  </dialog>
+  <div id="alert" role="alert" hidden></div>
+  <noscript>JavaScript를 켜 주세요. Enable JavaScript to edit recordings.</noscript>
+  <script src="/web/audio.js"></script>
+  <script src="/web/words.js"></script>
+  <script src="/web/app.js"></script>
+</body>
+</html>

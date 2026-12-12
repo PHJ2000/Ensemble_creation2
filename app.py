@@ -1,232 +1,214 @@
-from flask import Flask, request, jsonify, render_template
-import os
-from process_audio import reduce_noise
-from g_midi import (
-    convert_sogo_to_midi,
-    generate_guitar_midi,
-    render_midi_to_wav,
-    generate_violin_midi,
-    generate_drum_midi,
-    generate_pad_midi,
-    generate_cello_midi,
-    generate_flute_midi,
-    generate_oboe_midi,
-    merge_selected_wavs
+"""Sorieum local server. Audio requests have no filenames or persistent user state."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import threading
+from dataclasses import asdict
+from pathlib import Path
+
+from flask import Flask, Response, request, send_from_directory
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
+
+from demo import example
+from g_midi import Project, arrange, bundle, integer, midi, render
+from process_audio import AudioError, analyze, read_audio, reduce_noise, write_audio
+
+BASE = Path(__file__).resolve().parent / "web"
+FILES = {"desk.css", "app.js", "audio.js", "words.js", "mark.svg"}
+LANGS = ("", "zh_", "ja_", "en_")
+PAGES = ("tutorial", "instrument", "compose_start", "compose_finish", "error")
+ROUTES = ["/", "/jpn", "/ko_main", "/zh_main", "/ja_main", "/en_main"] + [
+    f"/{lang}{page}" for lang in LANGS for page in PAGES
+]
+MAX_BODY = 2 * 1024 * 1024
+JOBS = threading.BoundedSemaphore(2)
+app = Flask(__name__, static_folder=None)
+app.config.update(
+    MAX_CONTENT_LENGTH=MAX_BODY, TRUSTED_HOSTS=["127.0.0.1", "localhost", "[::1]"]
 )
 
-app = Flask(__name__)
-UPLOAD_FOLDER = 'static/uploads'
-app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
-@app.route('/upload_audio', methods=['POST'])
-def upload_audio():
-    if 'file' not in request.files:
-        return jsonify({'error': 'No file provided'}), 400
-
-    file = request.files['file']
-    input_path = os.path.join(app.config['UPLOAD_FOLDER'], 'recorded_audio.wav')
-    file.save(input_path)
-    
-    return jsonify({'message': 'File uploaded successfully', 'file_path': input_path}), 200
+@app.before_request
+def same_device():
+    if request.method == "POST" and request.path.startswith("/api/"):
+        origin = request.headers.get("Origin")
+        if (origin and origin != request.host_url.rstrip("/")) or request.headers.get(
+            "X-Sorieum"
+        ) != "1":
+            return {"error": "origin"}, 403
 
 
-# 2. 노이즈 감소와 합주 생성 처리
-@app.route('/process_audio', methods=['POST'])
-def process_audio():
-    # 클라이언트로부터 파일 경로 수신
-    input_path = request.json.get('file_path')
-    if not input_path:
-        return jsonify({'error': 'No audio file path provided'}), 400
-
-    # Step 1: 노이즈 감소
-    output_path = os.path.join(app.config['UPLOAD_FOLDER'], 'recorded_audio_clean.wav')
-    reduce_noise(input_path, output_path)
-
-    # Step 2: MIDI 변환 및 반주 생성
-    sogo_midi_path = os.path.join(app.config['UPLOAD_FOLDER'], 'sogo_rhythm.mid')
-    convert_sogo_to_midi(output_path, sogo_midi_path)
-
-    # 반주 파일 생성
-    paths = {
-        "guitar": ("guitar_accompaniment", generate_guitar_midi),
-        "violin": ("violin_accompaniment", generate_violin_midi),
-        "drum": ("drum_accompaniment", generate_drum_midi),
-        "pad": ("pad_accompaniment", generate_pad_midi),
-        "cello": ("cello_accompaniment", generate_cello_midi),
-        "flute": ("flute_accompaniment", generate_flute_midi),
-        "oboe": ("oboe_accompaniment", generate_oboe_midi),
-    }
-
-    soundfont_path = os.path.join(app.config['UPLOAD_FOLDER'], 'GeneralUser-GS.sf2')
-    wav_files = []
-
-    for name, (base_filename, midi_function) in paths.items():
-        midi_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{base_filename}.mid")
-        wav_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{base_filename}.wav")
-        midi_function(sogo_midi_path, midi_path)
-        render_midi_to_wav(midi_path, wav_path, soundfont_path)
-        wav_files.append(wav_path)
-
-    # Step 4: 병합 수행
-    final_output_path = os.path.join(app.config['UPLOAD_FOLDER'], 'final_output.wav')
-    merge_selected_wavs([output_path] + wav_files[:3], final_output_path)
-
-    return jsonify({'message': 'Audio processing complete, ensemble generated.', 'ensemble_path': final_output_path}), 200
-
-##############################
-
-###
-# 메인 페이지
-@app.route('/')
-def home():
-    return render_template('kor/main.html') 
-
-# 튜토리얼 페이지
-@app.route('/tutorial')
-def tutorial():
-    return render_template('kor/tutorial.html')  
-
-# 악기 소개 페이지
-@app.route('/instrument')
-def instrument():
-    return render_template('kor/instrument.html')  
-
-# 합주 시작 페이지
-@app.route('/compose_start')
-def compose_start():
-    return render_template('kor/Compose_Start.html')  
-
-# 합주 완료 페이지
-@app.route('/compose_finish')
-def compose_finish():
-    return render_template('kor/Compose_Finish.html')  
-
-# 에러 페이지
-@app.route('/error')
-def error():
-    return render_template('kor/error.html')  
+@app.after_request
+def policy(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+        "object-src 'none'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = (
+        "microphone=(self), camera=(), geolocation=()"
+    )
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    return response
 
 
-############### 중국어 ###############
-# 메인 페이지
-@app.route('/zh_main')
-def zh_home():
-    return render_template('chs/zh_main.html') 
-
-# 튜토리얼 페이지
-@app.route('/zh_tutorial')
-def zh_tutorial():
-    return render_template('chs/zh_tutorial.html')  
-
-# 악기 소개 페이지
-@app.route('/zh_instrument')
-def zh_instrument():
-    return render_template('chs/zh_instrument.html')  
-
-# 합주 시작 페이지
-@app.route('/zh_compose_start')
-def zh_compose_start():
-    return render_template('chs/zh_Compose_Start.html')  
-
-# 합주 완료 페이지
-@app.route('/zh_compose_finish')
-def zh_compose_finish():
-    return render_template('chs/zh_Compose_Finish.html')  
-
-# 에러 페이지
-@app.route('/zh_error')
-def zh_error():
-    return render_template('chs/zh_error.html')  
-#####################################################
+def desk():
+    return send_from_directory(BASE, "index.html")
 
 
-############### 영어 ###############
-# 메인 페이지
-@app.route('/en_main')
-def en_home():
-    return render_template('eng/en_main.html') 
-
-# 튜토리얼 페이지
-@app.route('/en_tutorial')
-def en_tutorial():
-    return render_template('eng/en_tutorial.html')  
-
-# 악기 소개 페이지
-@app.route('/en_instrument')
-def en_instrument():
-    return render_template('eng/en_instrument.html')  
-
-# 합주 시작 페이지
-@app.route('/en_compose_start')
-def en_compose_start():
-    return render_template('eng/en_Compose_Start.html')  
-
-# 합주 완료 페이지
-@app.route('/en_compose_finish')
-def en_compose_finish():
-    return render_template('eng/en_Compose_Finish.html')  
-
-# 에러 페이지
-@app.route('/en_error')
-def en_error():
-    return render_template('eng/en_error.html')  
-#####################################################
+for url in ROUTES:
+    app.add_url_rule(url, view_func=desk)
 
 
-############### 일본어 ###############
-# 메인 페이지
-@app.route('/jpn')
-def ja_home():
-    return render_template('jpn/ja_main.html') 
-
-# 튜토리얼 페이지
-@app.route('/ja_tutorial')
-def ja_tutorial():
-    return render_template('jpn/ja_tutorial.html')  
-
-# 악기 소개 페이지
-@app.route('/ja_instrument')
-def ja_instrument():
-    return render_template('jpn/ja_instrument.html')  
-
-# 합주 시작 페이지
-@app.route('/ja_compose_start')
-def ja_compose_start():
-    return render_template('jpn/ja_Compose_Start.html')  
-
-# 합주 완료 페이지
-@app.route('/ja_compose_finish')
-def ja_compose_finish():
-    return render_template('jpn/ja_Compose_Finish.html')  
-
-# 에러 페이지
-@app.route('/ja_error')
-def ja_error():
-    return render_template('jpn/ja_error.html')  
-#####################################################
+@app.get("/web/<name>")
+def asset(name):
+    if name not in FILES:
+        return {"error": "missing"}, 404
+    return send_from_directory(BASE, name)
 
 
-
-# 404 에러 핸들러
-@app.errorhandler(404)
-def page_not_found(e):
-    path = request.path
-    if path.startswith('/zh'):
-        return render_template('chs/zh_error.html'), 404
-    elif path.startswith('/en'):
-        return render_template('eng/en_error.html'), 404
-    elif path.startswith('/ja'):
-        return render_template('jpn/ja_error.html'), 404
-    else:
-        return render_template('kor/error.html'), 404
+@app.get("/healthz")
+def health():
+    ok = all((BASE / name).is_file() for name in FILES | {"index.html"})
+    return {"ok": ok}, 200 if ok else 503
 
 
-# 500 에러 핸들러
-@app.errorhandler(500)
-def internal_server_error(e):
-    return render_template('kor/error.html'), 500
+@app.route("/upload_audio", methods=["GET", "POST"])
+@app.route("/process_audio", methods=["POST"])
+def retired():
+    if request.method == "GET":
+        return desk()
+    return {"error": "retired", "api": ["/api/analyze", "/api/render/mix"]}, 410
 
 
-if __name__ == '__main__':
-    app.run(host="0.0.0.0", debug=True)
+@app.errorhandler(AudioError)
+def invalid(error):
+    return {"error": str(error)}, 422
 
+
+@app.errorhandler(RequestEntityTooLarge)
+def too_big(_):
+    return {"error": "size"}, 413
+
+
+@app.errorhandler(BadRequest)
+def malformed(_):
+    return {"error": "settings"}, 400
+
+
+@app.get("/api/demo/<mode>")
+def demo(mode):
+    return Response(write_audio(example(mode)), mimetype="audio/wav")
+
+
+def load_body():
+    if request.mimetype != "application/json":
+        raise AudioError("settings")
+    try:
+        raw = request.get_json(cache=False)
+    except RecursionError as error:
+        raise AudioError("settings") from error
+    if not isinstance(raw, dict) or not isinstance(raw.get("audio"), str):
+        raise AudioError("wav")
+    try:
+        data = base64.b64decode(raw.pop("audio"), validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise AudioError("wav") from error
+    return read_audio(data), raw
+
+
+@app.post("/api/analyze")
+def analyse():
+    if not JOBS.acquire(blocking=False):
+        return {"error": "occupied"}, 429
+    try:
+        samples, raw = load_body()
+        strength = integer(raw.get("strength", 45), 0, 100)
+        return analyze(samples, raw.get("mode", "auto"), strength).data()
+    finally:
+        JOBS.release()
+
+
+@app.post("/api/restore")
+def restore():
+    if not JOBS.acquire(blocking=False):
+        return {"error": "occupied"}, 429
+    try:
+        samples, raw = load_body()
+        if raw.get("version") != "sorieum-1":
+            raise AudioError("settings")
+        project = Project.parse(raw.get("project"), samples)
+        return asdict(project)
+    finally:
+        JOBS.release()
+
+
+@app.post("/api/render/<kind>")
+def produce(kind):
+    if kind not in ("mix", "midi", "pack", "clean"):
+        return {"error": "missing"}, 404
+    if not JOBS.acquire(blocking=False):
+        return {"error": "occupied"}, 429
+    try:
+        samples, raw = load_body()
+        project = Project.parse(raw.get("project"), samples)
+        if kind != "clean" and not any(project.levels.values()):
+            raise AudioError("muted")
+        parts = arrange(project)
+        if kind == "midi":
+            data, ext, mime = midi(project, parts), "mid", "audio/midi"
+        elif kind == "clean":
+            data, ext, mime = (
+                write_audio(reduce_noise(samples, project.strength)),
+                "wav",
+                "audio/wav",
+            )
+        else:
+            mix, stems = render(project, parts, samples, kind == "pack")
+            if kind == "pack":
+                data, ext, mime = (
+                    bundle(project, parts, mix, stems),
+                    "zip",
+                    "application/zip",
+                )
+            else:
+                data, ext, mime = write_audio(mix), "wav", "audio/wav"
+        res = Response(data, mimetype=mime)
+        res.headers["Content-Disposition"] = (
+            f'attachment; filename="sorieum-{kind}.{ext}"'
+        )
+        return res
+    finally:
+        JOBS.release()
+
+
+def run(port=5010, open_browser=False):
+    from waitress import create_server
+
+    server = create_server(
+        app,
+        host="127.0.0.1",
+        port=port,
+        threads=4,
+        max_request_body_size=MAX_BODY + 4096,
+        inbuf_overflow=MAX_BODY + 8192,
+        outbuf_overflow=32 * 1024 * 1024,
+        connection_limit=32,
+        channel_timeout=45,
+    )
+
+    url = f"http://127.0.0.1:{server.effective_port}/"
+    print(f"소리이음   {url}", flush=True)
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+    server.run()
+
+
+if __name__ == "__main__":
+    run()

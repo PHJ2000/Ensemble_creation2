@@ -1,88 +1,87 @@
-# Ensemble Creation - 국악기 기반 MIDI 및 오디오 합주 생성
+# 소리이음 · Ensemble Creation 2
 
-## 프로젝트 개요
-**Ensemble Creation**은 사용자가 업로드한 국악기 음원을 기반으로 자동으로 합주를 생성하는 Flask 웹 애플리케이션입니다.
-이 프로젝트는 노이즈 감소, MIDI 변환, 다양한 악기 추가 기능을 제공하여 더욱 풍부한 음악을 만들 수 있도록 합니다.
+소고 장단이나 한 줄 가락을 녹음하면 타점 또는 음표를 찾고 반주를 붙입니다. 자동으로 찾은 음을 직접 고치고, 원음과 일곱 악기의 소리를 섞어 WAV·MIDI·악기별 음원으로 내보낼 수 있습니다. 한국어, 영어, 일본어, 중국어를 지원합니다.
 
-## 주요 기능
-- **오디오 업로드 및 처리**
-  - 사용자가 오디오 파일 업로드 (`/upload_audio` API)
-  - 노이즈 감소 및 음질 개선 (`/process_audio` API)
+## 실행하기
 
-- **MIDI 변환 및 합성**
-  - 업로드된 오디오를 분석하여 MIDI 변환
-  - 다양한 악기 추가 (기타, 바이올린, 첼로, 플루트, 오보에 등)
-  - 드럼 및 패드 사운드 추가 가능
-  - 최종적으로 여러 WAV 파일을 병합하여 완성된 합주 생성
+**실행 ZIP을 받은 경우** 압축을 모두 풀고 폴더 안의 `Sorieum`을 실행합니다. 같은 폴더에 있는 `_internal`이 필요합니다. 이 PC의 빈 포트에서 서버가 시작되고 브라우저가 열립니다. 콘솔 창을 닫거나 Ctrl+C를 누르면 종료됩니다. Linux x86-64 예시입니다.
 
-## 프로젝트 구조
-```
-Ensemble_creation2/
-│── app.py  # Flask 웹 애플리케이션 실행 파일
-│── g_midi.py  # MIDI 변환 및 합성 기능 구현
-│── process_audio.py  # 오디오 노이즈 감소 기능 구현
-│── instrument.html  # 악기 선택 관련 웹 페이지
-│── requirements.txt  # 필요 라이브러리 목록
-│── static/audios/  # 국악기 음원 저장 폴더
-└── __pycache__/  # Python 캐시 파일
+```sh
+cd Sorieum
+./Sorieum
+# 주소를 지정하고 직접 브라우저를 열 때
+./Sorieum --port 5010 --no-browser
+# 예제에서 바로 ZIP을 만들 때
+./Sorieum --cli --demo melody --output spring.zip
 ```
 
-## 설치 및 실행 방법
-1. **필수 라이브러리 설치**
-    ```bash
-    pip install -r requirements.txt
-    ```
-2. **Flask 애플리케이션 실행**
-    ```bash
-    python app.py
-    ```
-3. **웹 브라우저에서 접속**
-    - 오디오 업로드 페이지: [http://127.0.0.1:5000/upload_audio](http://127.0.0.1:5000/upload_audio)
-    - 합주 생성 페이지: [http://127.0.0.1:5000/process_audio](http://127.0.0.1:5000/process_audio)
+**소스에서 실행하는 경우** Python 3.12의 새 가상 환경을 권장합니다.
 
-## 필요 라이브러리
-- `Flask`
-- `pydub`
-- `mido`
-- `numpy`
+```sh
+python -m venv .venv
+# Windows에서는 .venv\Scripts\activate
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+```
 
-## API 사용 방법
-### 1. 오디오 업로드 (`POST /upload_audio`)
-- **요청 형식**:
-    ```json
-    {
-        "file": "recorded_audio.wav"
-    }
-    ```
-- **응답 예시**:
-    ```json
-    {
-        "message": "File uploaded successfully",
-        "file_path": "static/uploads/recorded_audio.wav"
-    }
-    ```
+브라우저에서 [시작](http://127.0.0.1:5010/) · [English](http://127.0.0.1:5010/en_main) · [日本語](http://127.0.0.1:5010/jpn) · [中文](http://127.0.0.1:5010/zh_main)으로 들어갑니다. `python launcher.py`를 쓰면 가용 포트를 찾아 브라우저를 엽니다. 마이크는 브라우저에서 따로 허용해야 합니다.
 
-### 2. 합주 생성 (`POST /process_audio`)
-- **요청 형식**:
-    ```json
-    {
-        "file_path": "static/uploads/recorded_audio.wav"
-    }
-    ```
-- **응답 예시**:
-    ```json
-    {
-        "message": "Audio processed successfully",
-        "output_path": "static/processed/ensemble.wav"
-    }
-    ```
+## 한 곡 만들기
 
-## 기여 방법
-1. 본 레포지토리를 포크합니다.
-2. 새로운 브랜치를 생성합니다.
-3. 변경 사항을 커밋하고 푸시합니다.
-4. Pull Request를 생성하여 기여합니다.
+1. 처음에는 앱에서 직접 합성한 가락 예제가 열립니다. 예제 메뉴에서 리듬으로 바꿀 수 있습니다. 파일 가져오기 또는 직접 녹음으로 자신의 소리를 사용하세요. 길이는 0.3~30초, 음원 파일은 16 MiB까지입니다. 브라우저가 지원하는 형식을 읽으며 PCM WAV를 권장합니다. 녹음 중 탭을 숨기면 녹음이 취소됩니다.
+2. 자동 판별이 틀리면 리듬 또는 선율을 고르고 **다시 분석**을 누릅니다. 처음부터 해당 방식으로 파일을 가져올 수도 있습니다. 리듬은 소고, 박수 등 짧은 타격음에, 선율은 허밍이나 단독 연주에 적합합니다. 음이 겹치거나 배경 소리가 크면 결과가 부정확할 수 있습니다.
+3. 막대를 선택하거나 이전·다음 버튼과 방향키로 옮겨 시작 시각, 길이, 세기, 음높이를 고칩니다. 단위는 밀리초이고, 리듬 모드는 높이를 쓰지 않습니다. 최대 240개 음표를 편집하고 40번의 변경을 되돌릴 수 있습니다. 연주가 녹음 끝을 넘으면 끝에서 잘립니다.
+4. 어쿠스틱, 리듬 팝, 앰비언트 중 하나를 고릅니다. 스타일을 바꿔도 직접 맞춘 음량은 유지합니다. **추천 조합**으로 스타일에 맞는 악기를 불러옵니다. 빠르기(50~200 BPM)와 조성은 직접 지정할 수 있습니다.
+5. 박자 보정은 첫 음표를 기준으로 반주의 타점을 16분음표 격자에 가깝게 옮깁니다. 잡음 줄이기는 원음을 섞을 때 적용되며 재분석 때도 사용됩니다. **합주 듣기**로 확인하고 원음과 합주를 전환해 같은 위치에서 비교하세요. 음표 편집이나 빠르기 변경으로 원음 자체가 늘어나거나 음정이 바뀌지는 않습니다.
+6. 작업은 자동 저장되지 않습니다. 창을 닫기 전에 **내보내기 → 원음 포함 편집 파일**로 저장하고 다음에 **작업 열기**로 이어서 편집하세요. 녹음이 들어간 파일은 암호화되지 않습니다.
+
+## 결과 파일
+
+| 파일 | 내용 |
+| --- | --- |
+| 합주 WAV | 선택한 악기와 켜진 원음을 섞은 22.05 kHz, 16비트 스테레오 |
+| 잡음 줄인 원음 WAV | 원음 채널을 껐더라도 녹음을 포함하는 22.05 kHz 모노 |
+| 멀티트랙 MIDI | 형식 1, 480 PPQN. 원음 트랙을 켜면 인식한 음표를 포함합니다. 녹음은 들어가지 않습니다. |
+| ZIP | 합주 WAV, MIDI, 선택한 채널의 스테레오 WAV, 음표 CSV, 설정 JSON. 원음 채널을 끄면 원음 파트가 빠집니다. |
+| 편집 JSON | **녹음 포함**. 모노로 변환한 WAV와 편집 상태를 담습니다. 편집 기록은 포함하지 않습니다. ZIP 속 설정 파일과 용도가 다릅니다. |
+
+악기마다 합성한 소리를 씁니다. 실제 악기와 음색이 다르고 MIDI는 재생 환경에 따라 달라집니다. 선율 분석은 대략 E2~C6 범위의 단일 음 높이를 추정하며, 리듬은 짧은 구간의 에너지 변화를 봅니다. 추정한 조성, 빠르기, 세기는 편집을 위한 출발점입니다. 배경 음악 분리, 다성부 채보, 무손실 원음 복원은 지원하지 않습니다.
+
+## 파일을 직접 변환하는 방법
+
+```sh
+python cli.py --demo rhythm --output camp.zip
+python cli.py --wav take.wav --mode melody --style air --bpm 96 --parts guitar pad flute --output backing.zip
+python cli.py --help
+```
+
+명령줄에서는 PCM 16비트 WAV(모노·스테레오, 8~96 kHz, 12 MiB 이내)를 받습니다. `--parts`에 `source`를 지정하지 않은 위 두 번째 명령은 반주만 내보냅니다. 기본 조합은 원음·기타·첼로·드럼입니다. 기존 출력 파일은 덮어쓰지 않습니다.
+
+## 로컬 서버와 데이터
+
+서버는 127.0.0.1에서만 듣습니다. 파일명으로 서버 경로를 지정하지 않습니다. 이 앱은 오디오를 요청 단위로 처리하며 작업 내용이나 결과를 공용 폴더나 데이터베이스에 보관하지 않습니다. 사용자가 저장한 파일과 브라우저의 다운로드 기록 등은 별도로 관리하세요. 동시에 두 작업을 처리하며 대기 요청에는 429를 반환할 수 있습니다. 개인용 로컬 도구입니다. 로그인 없는 서버를 인터넷에 노출하지 마세요.
+
+- `GET /healthz`는 필요한 웹 파일을 점검합니다. `GET /api/demo/melody`, `GET /api/demo/rhythm`은 예제 WAV입니다.
+- `POST /api/analyze`는 `audio`(Base64 PCM WAV), `mode`(auto, rhythm, melody), `strength`(0~100)를 담은 JSON을 받습니다. 브라우저는 모노 22.05 kHz로 변환합니다.
+- `POST /api/render/{mix,midi,clean,pack}`은 `audio`와 `project`를 받습니다. `POST /api/restore`는 `version`이 `sorieum-1`인 편집 파일을 검증합니다. 모든 POST 요청은 `X-Sorieum: 1` 헤더와 JSON 본문(2 MiB 이내)이 필요합니다. 구체적인 호출 예는 `tests/test_web.py`에 있습니다.
+- 이전 `/upload_audio`와 `/process_audio`의 경로 기반 POST는 410으로 종료했습니다. 이전 `templates/`, `static/`, `instrument.html`은 원형 보존용이며 서버와 실행 ZIP에 포함하지 않습니다. 과거 정적 파일에 노출된 구독 키는 해당 서비스에서 폐기하고 사용 내역을 확인해야 합니다. 원본 음원과 사운드폰트의 재배포 조건은 확인되지 않았습니다.
+
+## 검사와 패키지
+
+```sh
+python -m unittest discover -s tests
+npm ci
+npx playwright install chromium
+# 별도 터미널에서 python app.py 실행 후
+npm test
+# 같은 환경에서 실행 ZIP 만들기
+python -m pip install -r requirements-build.txt
+python package.py
+```
+
+`TEST_URL`로 검사 대상을 바꾸고 `PLAYWRIGHT_CHANNEL=chrome`으로 설치된 Chrome을 선택할 수 있습니다. 브라우저 검사는 가상 마이크와 합성 데이터를 사용합니다. `package.py`는 현재 OS와 CPU용 ZIP을 `dist/`에 만듭니다. 다른 OS에서 쓸 경우 대상 환경에서 다시 빌드하세요.
 
 ## 라이선스
-이 프로젝트는 MIT 라이선스를 따릅니다.
 
+기존 프로젝트의 MIT 라이선스를 유지합니다. 외부 라이브러리와 시연 자료에는 각각의 라이선스가 적용됩니다.

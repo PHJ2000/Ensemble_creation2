@@ -1,438 +1,452 @@
-import librosa
-import pretty_midi
-import random
-import subprocess
-from pydub import AudioSegment
+"""Arrangement, MIDI and stereo rendering. Everything belongs to a single request."""
 
-# Step 1: 소고.wav 파일을 MIDI로 변환하기
-def convert_sogo_to_midi(audio_path, midi_output_path):
-    # 소고.wav 파일 불러오기
-    y, sr = librosa.load(audio_path)
+from __future__ import annotations
 
-    # 타격 시점 감지
-    onset_frames = librosa.onset.onset_detect(y=y, sr=sr)
-    onset_times = librosa.frames_to_time(onset_frames, sr=sr)
+import csv
+import io
+import json
+import math
+import zipfile
+from dataclasses import dataclass
 
-    # MIDI 파일 생성
-    midi = pretty_midi.PrettyMIDI()
-    drum = pretty_midi.Instrument(program=0)
+import mido
+import numpy as np
 
-    # 감지된 타격 시점을 MIDI 노트로 변환
-    for onset in onset_times:
-        note = pretty_midi.Note(velocity=100, pitch=60, start=onset, end=onset + 0.1)
-        drum.notes.append(note)
+from process_audio import (
+    MAX_EVENTS,
+    RATE,
+    SCALES,
+    AudioError,
+    Note,
+    reduce_noise,
+    write_audio,
+)
 
-    midi.instruments.append(drum)
-    midi.write(midi_output_path)
-    print(f'Sogo rhythm MIDI saved to {midi_output_path}')
+# Key, channel, MIDI program (zero based), stereo position, relative trim
+VOICES = {
+    "source": (0, 107, 0, 0.92),
+    "guitar": (1, 24, -0.30, 0.56),
+    "violin": (2, 40, 0.23, 0.27),
+    "drum": (9, None, -0.04, 0.78),
+    "pad": (3, 89, 0.06, 0.21),
+    "cello": (4, 42, -0.10, 0.42),
+    "flute": (5, 73, 0.34, 0.34),
+    "oboe": (6, 68, -0.26, 0.25),
+}
+STYLES = ("folk", "pulse", "air")
+PPQ = 480
 
-# Step 2: 소고 리듬을 기반으로 기타 MIDI 생성하기 (소고와 조화를 이루도록 설정)
-def generate_guitar_midi(sogo_midi_path, guitar_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    guitar = pretty_midi.Instrument(program=24)  # 24: 기타 어쿠스틱
 
-    # 코드 진행 설정 (일관성 있는 코드 진행 사용)
-    chord_progression = [
-        [48, 52, 55, 60, 64, 67],  # C major
-        [55, 59, 62, 67],  # G major
-        [45, 48, 52, 57],  # A minor
-        [53, 57, 60, 65]  # F major
-    ]
+def integer(value, lo, hi):
+    if type(value) is not int or not lo <= value <= hi:
+        raise AudioError("settings")
+    return value
 
-    # 소고의 리듬을 참고하면서 조화롭게 기타 연주 생성
-    chord_index = 0
-    previous_end = 0
-    for note in sogo_midi.instruments[0].notes:
-        # 현재 코드 선택
-        current_chord = chord_progression[chord_index % len(chord_progression)]
-        chord_index += 1
 
-        # 소고 리듬을 참고하여 하모니 형성 (스트로크와 아르페지오 패턴 추가, 연주자 느낌 반영)
-        start_time = max(previous_end, note.start)
-        duration = (note.end - note.start) * random.uniform(0.8, 1.2)  # 소고 리듬을 참고하되 약간 변형
-        end_time = start_time + duration
+@dataclass
+class Project:
+    notes: list[Note]
+    mode: str
+    bpm: int
+    tonic: int
+    scale: str
+    style: str
+    snap: int
+    strength: int
+    levels: dict[str, int]
+    duration: int
 
-        # 스트로크나 아르페지오 패턴으로 기타 노트 추가 (각 음이 이어지도록 설정)
-        if random.random() < 0.5:  # 50% 확률로 스트로크 추가
-            # 코드 스트로크: 모든 음을 동시에 연주 (길게 이어지도록 설정)
-            for pitch in current_chord:
-                guitar_note = pretty_midi.Note(velocity=random.randint(70, 100), pitch=pitch,
-                                               start=start_time, end=end_time + 0.5)
-                guitar.notes.append(guitar_note)
+    @classmethod
+    def parse(cls, body, samples):
+        if not isinstance(body, dict):
+            raise AudioError("settings")
+        total = round(len(samples) * 1000 / RATE)
+        if (
+            body.get("mode") not in ("rhythm", "melody")
+            or body.get("style") not in STYLES
+            or body.get("scale") not in ("major", "minor")
+        ):
+            raise AudioError("settings")
+        incoming = body.get("notes")
+        if not isinstance(incoming, list) or not 1 <= len(incoming) <= MAX_EVENTS:
+            raise AudioError("noNotes")
+        notes = []
+        for raw in incoming:
+            if not isinstance(raw, dict):
+                raise AudioError("settings")
+            start = integer(raw.get("start"), 0, total - 1)
+            if notes and start <= notes[-1].start:
+                raise AudioError("order")
+            notes.append(
+                Note(
+                    start,
+                    integer(raw.get("duration"), 1, 31000),
+                    integer(raw.get("pitch"), 36, 96),
+                    integer(raw.get("velocity"), 1, 127),
+                )
+            )
+        levels = body.get("levels")
+        if not isinstance(levels, dict) or set(levels) != set(VOICES):
+            raise AudioError("settings")
+        levels = {k: integer(levels[k], 0, 100) for k in VOICES}
+        return cls(
+            notes,
+            body["mode"],
+            integer(body.get("bpm"), 50, 200),
+            integer(body.get("tonic"), 0, 11),
+            body["scale"],
+            body["style"],
+            integer(body.get("snap"), 0, 100),
+            integer(body.get("strength"), 0, 100),
+            levels,
+            total,
+        )
+
+
+def chords(project):
+    beat = 60000 / project.bpm
+    first = project.notes[0].start
+    degrees = SCALES[project.scale]
+
+    def note(step):
+        return 48 + project.tonic + degrees[step % 7] + 12 * (step // 7)
+
+    main = (
+        [0, 3, 4, 0]
+        if project.style == "folk"
+        else [0, 5, 3, 4]
+        if project.style == "pulse"
+        else [0, 2, 5, 3]
+    )
+    result = []
+    for bar in range(math.ceil((project.duration - first) / (beat * 4))):
+        suggested = main[bar % 4]
+        melody = [
+            n
+            for n in project.notes
+            if first + bar * beat * 4 <= n.start < first + (bar + 1) * beat * 4
+        ]
+
+        def fit(root, melody=melody, suggested=suggested):
+            pcs = {note(root + i) % 12 for i in (0, 2, 4)}
+            matched = sum(n.duration for n in melody if n.pitch % 12 in pcs)
+            return (
+                matched / max(1, sum(n.duration for n in melody))
+                + 0.21 * (root == suggested)
+                + 0.04 * (root == 0)
+            )
+
+        root = (
+            max((0, 1, 2, 3, 4, 5), key=fit) if project.mode == "melody" else suggested
+        )
+        trio = [note(root + i) for i in (0, 2, 4)]
+        if trio[0] > 58:
+            trio = [pitch - 12 for pitch in trio]
+        result.append(trio)
+    return result
+
+
+def arrange(project: Project):
+    beat = 60000 / project.bpm
+    anchor = project.notes[0].start
+    voiced = project.mode == "melody"
+    tracks = {k: [] for k in VOICES if project.levels[k]}
+    bars = chords(project)
+
+    def put(lane, start, length, pitch, velocity):
+        if lane not in tracks:
+            return
+        start = round(start)
+        duration = min(project.duration - start, max(1, round(length)))
+        if duration < 8 or start < 0:
+            return
+        tracks[lane].append(
+            Note(start, duration, int(pitch), min(127, max(1, round(velocity))))
+        )
+
+    # The source track in MIDI is the editable transcription. In WAV it is the recording.
+    for j, n in enumerate(project.notes):
+        put(
+            "source",
+            n.start,
+            n.duration if voiced else 90,
+            n.pitch if voiced else 60,
+            n.velocity,
+        )
+        grid = beat / 4
+        target = anchor + round((n.start - anchor) / grid) * grid
+        onset = n.start + (target - n.start) * project.snap / 100
+        ix = min(len(bars) - 1, max(0, int((onset - anchor + 8) // (4 * beat))))
+        trio = bars[ix]
+        degree = (0, 1, 2, 1, 0, 2, 1, 2)[j % 8]
+        lead = n.pitch if voiced else trio[degree] + 12
+        if project.style == "folk":
+            put("guitar", onset, beat * 0.95, trio[degree] + 12, n.velocity)
+            if j % 4 == 0:
+                put("guitar", onset + 20, beat * 1.1, trio[0], n.velocity * 0.88)
+        elif project.style == "pulse":
+            for k, note in enumerate(trio):
+                put("guitar", onset + k * 12, beat * 0.4, note + 12, n.velocity * 0.84)
         else:
-            # 아르페지오: 음을 순차적으로 연주 (음 사이가 끊기지 않도록 설정)
-            arpeggio_duration = duration / len(current_chord)
-            for i, pitch in enumerate(current_chord):
-                arpeggio_start = start_time + i * arpeggio_duration
-                arpeggio_end = arpeggio_start + arpeggio_duration * random.uniform(0.8, 1.2)
-                guitar_note = pretty_midi.Note(velocity=random.randint(70, 100), pitch=pitch,
-                                               start=arpeggio_start, end=arpeggio_end + 0.3)
-                guitar.notes.append(guitar_note)
+            put("guitar", onset, beat * 1.55, trio[degree] + 12, n.velocity * 0.7)
+        put(
+            "drum",
+            onset,
+            165,
+            36 if j % 4 == 0 else 38 if j % 2 == 0 else 42,
+            n.velocity * (0.68 if project.style == "air" else 0.93),
+        )
+        if j % 2 == 0 or project.style == "pulse":
+            put(
+                "flute",
+                onset + beat * 0.5,
+                min(n.duration, beat * 0.69) if voiced else beat * 0.5,
+                min(89, lead + 12 if lead < 67 else lead),
+                n.velocity * 0.81,
+            )
+        if j % 2 == 1 or len(project.notes) == 1:
+            harmony = min(
+                [p + k for p in trio for k in (0, 12, 24)],
+                key=lambda p: abs(p - lead + 4),
+            )
+            put(
+                "oboe",
+                onset,
+                min(beat * 0.69, max(120, n.duration)),
+                harmony,
+                n.velocity * 0.79,
+            )
+    for bar, trio in enumerate(bars):
+        base = anchor + bar * beat * 4
+        for note in trio:
+            put("pad", base, beat * 3.95, note + 12, 79)
+        for j in range(4):
+            time = base + j * beat
+            if j % 2 == 0 or project.style == "pulse":
+                put(
+                    "cello",
+                    time,
+                    beat * (0.87 if project.style == "pulse" else 1.85),
+                    trio[(0, 0, 2, 1)[j]] - 12,
+                    96 - j * 4,
+                )
+            if j % 2 == 0:
+                put("violin", time, beat * 1.94, trio[1 + j // 2] + 12, 84)
+            if project.style == "pulse":
+                put("drum", time + 0.5 * beat, 100, 42, 53)
+            if project.style == "air" and j in (1, 3):
+                put("flute", time, beat * 1.26, trio[2] + 12, 59)
 
-        # 쉬는 타이밍 추가 (더 의미 있는 쉬는 타이밍 설정)
-        if random.random() < 0.3:  # 30% 확률로 쉬는 타이밍 추가
-            rest_duration = duration * random.uniform(0.2, 0.5)
-            previous_end = end_time + rest_duration
+    # End a previous occurrence before an overlapping note-on of the same pitch.
+    for key, notes in tracks.items():
+        grouped = {}
+        for n in notes:
+            prev = grouped.get((n.start, n.pitch))
+            if not prev or prev.velocity < n.velocity:
+                grouped[(n.start, n.pitch)] = n
+        future = {}
+        clean = []
+        for n in sorted(grouped.values(), key=lambda a: a.start, reverse=True):
+            duration = min(n.duration, future.get(n.pitch, project.duration) - n.start)
+            if duration < 8:
+                continue
+            clean.append(Note(n.start, duration, n.pitch, n.velocity))
+            future[n.pitch] = n.start
+        tracks[key] = list(reversed(clean))
+    return tracks
+
+
+def midi(project, tracks):
+    file = mido.MidiFile(type=1, ticks_per_beat=PPQ)
+    base = file.add_track("Sorieum")
+    base.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(project.bpm)))
+    base.append(mido.MetaMessage("time_signature", numerator=4, denominator=4))
+
+    def tick(ms):
+        return round(ms * project.bpm * PPQ / 60000)
+
+    base.append(mido.MetaMessage("end_of_track", time=tick(project.duration)))
+    for name, part in tracks.items():
+        channel, program, pan, _ = VOICES[name]
+        if name == "source" and project.mode == "rhythm":
+            channel, program = 9, None
+        track = file.add_track(name)
+        if program is not None:
+            track.append(
+                mido.Message("program_change", program=program, channel=channel)
+            )
+            track.append(
+                mido.Message(
+                    "control_change",
+                    control=10,
+                    value=round((pan + 1) * 63.5),
+                    channel=channel,
+                )
+            )
+        events = []
+        for n in part:
+            start = tick(n.start)
+            end = max(start + 1, tick(n.start + n.duration))
+            args = {"channel": channel, "note": n.pitch}
+            events.append(
+                (
+                    start,
+                    1,
+                    mido.Message(
+                        "note_on",
+                        velocity=max(1, round(n.velocity * project.levels[name] / 100)),
+                        **args,
+                    ),
+                )
+            )
+            events.append((end, 0, mido.Message("note_off", velocity=0, **args)))
+        last = 0
+        for at, _, msg in sorted(events, key=lambda e: (e[0], e[1])):
+            track.append(msg.copy(time=at - last))
+            last = at
+    out = io.BytesIO()
+    file.save(file=out)
+    return out.getvalue()
+
+
+def _synth(name, pitch, length):
+    t = np.arange(length, dtype=np.float32) / RATE
+    remain = (length - 1) / RATE - t
+    phase = 2 * np.pi * (440 * 2 ** ((pitch - 69) / 12)) * t
+    # Slight vibrato for bowed and wind parts, with distinct harmonic envelopes.
+    if name == "drum":
+        noise = (
+            np.random.default_rng(16 + pitch).uniform(-1, 1, length).astype(np.float32)
+        )
+        if pitch == 36:
+            sound = np.sin(2 * np.pi * (53 * t + 1.7 * (1 - np.exp(-38 * t)))) * np.exp(
+                -19 * t
+            )
+        elif pitch == 38:
+            sound = (0.64 * noise + 0.34 * np.sin(2 * np.pi * 179 * t)) * np.exp(
+                -23 * t
+            )
         else:
-            previous_end = end_time
-
-        # 추가적인 대위적 음을 삽입하여 소고와 대화하는 느낌 제공 (음이 이어지도록 설정)
-        if random.random() < 0.5:  # 50% 확률로 추가 음 삽입
-            counter_pitch = random.choice(current_chord)
-            counter_start = start_time + duration * random.uniform(0.1, 0.3)  # 약간의 지연을 주어 대위적 느낌
-            counter_end = counter_start + duration * random.uniform(0.5, 0.8) + 0.3
-            guitar_note = pretty_midi.Note(velocity=random.randint(60, 90), pitch=counter_pitch,
-                                           start=counter_start, end=counter_end)
-            guitar.notes.append(guitar_note)
-
-    # 기타 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(guitar)
-    ensemble_midi.write(guitar_midi_output_path)
-    print(f'Guitar accompaniment MIDI saved to {guitar_midi_output_path}')
-
-# Step 4: 소고 리듬을 기반으로 바이올린 MIDI 생성하기 (소고와 조화를 이루도록 설정)
-def generate_violin_midi(sogo_midi_path, violin_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    violin = pretty_midi.Instrument(program=40)  # 40: 바이올린
-
-    # 코드 진행 설정 (일관성 있는 코드 진행 사용)
-    chord_progression = [
-        [60, 64, 67],  # C major
-        [67, 71, 74],  # G major
-        [57, 60, 64],  # A minor
-        [65, 69, 72]  # F major
-    ]
-
-    # 소고의 리듬을 참고하면서 조화롭게 바이올린 연주 생성
-    chord_index = 0
-    previous_end = 0
-    for note in sogo_midi.instruments[0].notes:
-        # 현재 코드 선택
-        current_chord = chord_progression[chord_index % len(chord_progression)]
-        chord_index += 1
-
-        # 소고 리듬을 참고하여 하모니 형성 (멜로디 라인 추가, 연주자 느낌 반영, 음이 이어지도록 설정)
-        start_time = max(previous_end, note.start)
-        duration = (note.end - note.start) * random.uniform(0.8, 1.2)  # 소고 리듬을 참고하되 약간 변형
-        end_time = start_time + duration
-
-        # 멜로디 음을 순차적으로 연주하여 바이올린 노트 추가 (음이 끊기지 않도록 설정)
-        melody_pitch = random.choice(current_chord)  # 코드 내에서 멜로디 음 선택
-        violin_note = pretty_midi.Note(velocity=random.randint(70, 100), pitch=melody_pitch,
-                                       start=start_time, end=end_time + 0.5)
-        violin.notes.append(violin_note)
-
-        # 쉬는 타이밍 추가 (더 의미 있는 쉬는 타이밍 설정)
-        if random.random() < 0.3:  # 30% 확률로 쉬는 타이밍 추가
-            rest_duration = duration * random.uniform(0.2, 0.5)
-            previous_end = end_time + rest_duration
-        else:
-            previous_end = end_time
-
-        # 추가적인 대위적 음을 삽입하여 소고와 대화하는 느낌 제공 (음이 이어지도록 설정)
-        if random.random() < 0.5:  # 50% 확률로 추가 음 삽입
-            counter_pitch = random.choice(current_chord)
-            counter_start = start_time + duration * random.uniform(0.1, 0.3)  # 약간의 지연을 주어 대위적 느낌
-            counter_end = counter_start + duration * random.uniform(0.5, 0.8) + 0.3
-            violin_note = pretty_midi.Note(velocity=random.randint(60, 90), pitch=counter_pitch,
-                                           start=counter_start, end=counter_end)
-            violin.notes.append(violin_note)
-
-    # 바이올린 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(violin)
-    ensemble_midi.write(violin_midi_output_path)
-    print(f'Violin accompaniment MIDI saved to {violin_midi_output_path}')
-
-# Step 5: MIDI 파일을 WAV로 변환하는 함수 (fluidsynth 사용)
-def render_midi_to_wav(midi_path, output_wav_path, soundfont_path):
-    # Fluidsynth를 사용하여 MIDI를 WAV로 변환
-    subprocess.run(['fluidsynth', '-ni', soundfont_path, midi_path, '-F', output_wav_path])
-    print(f'{output_wav_path} saved.')
-
-# Step 6: 여러 WAV 파일을 동시에 재생하도록 병합하고 볼륨을 조정하는 함수
-def merge_multiple_wavs_with_volume(wav_files, output_file, background_volume_db=-6, volume_db=-3):
-    # 원본 WAV 파일의 볼륨을 background_volume_db만큼 낮추기
-    combined = AudioSegment.from_wav(wav_files[0]).apply_gain(background_volume_db)
-    
-    # 나머지 WAV 파일들을 volume_db로 설정하여 오버레이
-    for wav_file in wav_files[1:]:
-        next_wav = AudioSegment.from_wav(wav_file).apply_gain(volume_db)
-        combined = combined.overlay(next_wav)
-    
-    # 병합된 오디오 파일을 저장
-    combined.export(output_file, format="wav")
-    print(f'Merged WAV saved to {output_file}')
-
-# Step 3: 소고 리듬을 기반으로 드럼 MIDI 생성하기 (리듬 강화)
-def generate_drum_midi(sogo_midi_path, drum_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    drum = pretty_midi.Instrument(program=0, is_drum=True)  # 드럼 채널
-
-    # 소고 리듬을 참고하여 드럼 패턴 생성
-    for note in sogo_midi.instruments[0].notes:
-        # 킥 드럼 (MIDI pitch 36)과 스네어 드럼 (MIDI pitch 38)을 번갈아가며 추가
-        drum_pitch = 36 if random.random() < 0.5 else 38
-        drum_note = pretty_midi.Note(velocity=random.randint(80, 120), pitch=drum_pitch,
-                                     start=note.start, end=note.end + 0.1)
-        drum.notes.append(drum_note)
-
-    # 드럼 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(drum)
-    ensemble_midi.write(drum_midi_output_path)
-    print(f'Drum accompaniment MIDI saved to {drum_midi_output_path}')
-
-# Step 5: 패드/신디사이저 패드 MIDI 생성하기 (지속적인 코드 패드 추가)
-def generate_pad_midi(sogo_midi_path, pad_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    pad = pretty_midi.Instrument(program=88)  # 88: Pad 1 (new age)
-
-    # 코드 진행 설정 (일관성 있는 코드 진행 사용)
-    chord_progression = [
-        [60, 64, 67],  # C major
-        [67, 71, 74],  # G major
-        [57, 60, 64],  # A minor
-        [65, 69, 72]  # F major
-    ]
-
-    # 지속적인 코드 패드 생성
-    chord_index = 0
-    for i in range(4):  # 각 코드당 일정 길이 유지 (4마디 반복)
-        current_chord = chord_progression[chord_index % len(chord_progression)]
-        chord_index += 1
-
-        # 코드의 각 음을 패드로 추가 (지속적인 배경음을 위한 설정)
-        start_time = i * 4.0  # 각 코드의 시작 시간 (4마디 간격)
-        end_time = start_time + 4.0  # 각 코드의 길이 (4초)
-        for pitch in current_chord:
-            pad_note = pretty_midi.Note(velocity=80, pitch=pitch, start=start_time, end=end_time)
-            pad.notes.append(pad_note)
-
-    # 패드 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(pad)
-    ensemble_midi.write(pad_midi_output_path)
-    print(f'Pad accompaniment MIDI saved to {pad_midi_output_path}')
-
-# Step 6: 소고 리듬을 기반으로 첼로 MIDI 생성하기 (국악 분위기 반영)
-def generate_cello_midi(sogo_midi_path, cello_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    cello = pretty_midi.Instrument(program=42)  # 42: 첼로
-
-    # 코드 진행 설정 (일관성 있는 코드 진행 사용)
-    chord_progression = [
-        [48, 52, 55],  # C major (저음)
-        [43, 47, 50],  # G major (저음)
-        [45, 48, 52],  # A minor (저음)
-        [41, 45, 48]  # F major (저음)
-    ]
-
-    # 소고 리듬을 참고하면서 조화롭게 첼로 연주 생성
-    chord_index = 0
-    previous_end = 0
-    for note in sogo_midi.instruments[0].notes:
-        # 현재 코드 선택
-        current_chord = chord_progression[chord_index % len(chord_progression)]
-        chord_index += 1
-
-        # 소고 리듬을 참고하여 하모니 형성 (지속적인 저음 연주 추가)
-        start_time = max(previous_end, note.start)
-        duration = (note.end - note.start) * random.uniform(1.5, 2.0)  # 음을 더 길게 유지하여 부드럽게 연결
-        end_time = start_time + duration
-
-        # 코드의 각 음을 첼로 노트로 추가
-        for pitch in current_chord:
-            cello_note = pretty_midi.Note(velocity=random.randint(60, 90), pitch=pitch,
-                                         start=start_time, end=end_time)
-            cello.notes.append(cello_note)
-
-        previous_end = end_time
-
-    # 첼로 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(cello)
-    ensemble_midi.write(cello_midi_output_path)
-    print(f'Cello accompaniment MIDI saved to {cello_midi_output_path}')
-
-# Step 7: 소고 리듬을 기반으로 플루트 MIDI 생성하기 (국악 분위기 반영)
-def generate_flute_midi(sogo_midi_path, flute_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    flute = pretty_midi.Instrument(program=73)  # 73: 플루트
-
-    # 코드 진행 설정 (일관성 있는 코드 진행 사용)
-    chord_progression = [
-        [72, 76, 79],  # C major (고음)
-        [74, 78, 81],  # G major (고음)
-        [69, 72, 76],  # A minor (고음)
-        [71, 74, 77]  # F major (고음)
-    ]
-
-    # 소고 리듬을 참고하면서 조화롭게 플루트 연주 생성
-    chord_index = 0
-    previous_end = 0
-    for note in sogo_midi.instruments[0].notes:
-        # 현재 코드 선택
-        current_chord = chord_progression[chord_index % len(chord_progression)]
-        chord_index += 1
-
-        # 소고 리듬을 참고하여 멜로디 형성 (고음 멜로디 추가)
-        start_time = max(previous_end, note.start)
-        duration = (note.end - note.start) * random.uniform(1.5, 2.0)  # 음을 더 길게 유지하여 부드럽게 연결
-        end_time = start_time + duration
-
-        # 코드 내에서 멜로디 음 선택하여 플루트 노트로 추가
-        melody_pitch = random.choice(current_chord)
-        flute_note = pretty_midi.Note(velocity=random.randint(70, 100), pitch=melody_pitch,
-                                     start=start_time, end=end_time)
-        flute.notes.append(flute_note)
-
-        previous_end = end_time
-
-    # 플루트 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(flute)
-    ensemble_midi.write(flute_midi_output_path)
-    print(f'Flute accompaniment MIDI saved to {flute_midi_output_path}')
-
-# Step 8: 소고 리듬을 기반으로 오보에 MIDI 생성하기 (국악 분위기 반영)
-def generate_oboe_midi(sogo_midi_path, oboe_midi_output_path):
-    # MIDI 불러오기
-    sogo_midi = pretty_midi.PrettyMIDI(sogo_midi_path)
-    oboe = pretty_midi.Instrument(program=68)  # 68: 오보에
-
-    # 코드 진행 설정 (일관성 있는 코드 진행 사용)
-    chord_progression = [
-        [60, 64, 67],  # C major
-        [62, 65, 69],  # D minor
-        [67, 71, 74],  # G major
-        [65, 69, 72]  # F major
-    ]
-
-    # 소고 리듬을 참고하면서 조화롭게 오보에 연주 생성
-    chord_index = 0
-    previous_end = 0
-    for note in sogo_midi.instruments[0].notes:
-        # 현재 코드 선택
-        current_chord = chord_progression[chord_index % len(chord_progression)]
-        chord_index += 1
-
-        # 소고 리듬을 참고하여 멜로디 형성 (고음 멜로디 추가)
-        start_time = max(previous_end, note.start)
-        duration = (note.end - note.start) * random.uniform(1.5, 2.0)  # 음을 더 길게 유지하여 부드럽게 연결
-        end_time = start_time + duration
-
-        # 코드 내에서 멜로디 음 선택하여 오보에 노트로 추가
-        melody_pitch = random.choice(current_chord)
-        oboe_note = pretty_midi.Note(velocity=random.randint(70, 100), pitch=melody_pitch,
-                                     start=start_time, end=end_time)
-        oboe.notes.append(oboe_note)
-
-        previous_end = end_time
-
-    # 오보에 트랙을 새 MIDI에 추가
-    ensemble_midi = pretty_midi.PrettyMIDI()
-    ensemble_midi.instruments.append(oboe)
-    ensemble_midi.write(oboe_midi_output_path)
-    print(f'Oboe accompaniment MIDI saved to {oboe_midi_output_path}')
-
-# 사용자 선택에 따라 병합할 WAV 파일 선택 및 병합 실행
-def merge_selected_wavs(selected_wav_paths, output_file, background_volume_db=-25, volume_db=0):
-    # 여러 WAV 파일을 병합하고 볼륨을 조정하는 함수
-    combined = AudioSegment.from_wav(selected_wav_paths[0]).apply_gain(background_volume_db)
-    for wav_file in selected_wav_paths[1:]:
-        next_wav = AudioSegment.from_wav(wav_file).apply_gain(volume_db)
-        combined = combined.overlay(next_wav)
-    combined.export(output_file, format="wav")
-    print(f'Merged WAV saved to {output_file}')
-
-# 파일 경로 설정
-sogo_audio_path = 'static/uploads/recorded_audio_clean.wav'  # 소고 오디오 파일 경로
-sogo_midi_path = 'static/uploads/sogo_rhythm.mid'  # 소고 리듬 MIDI 출력 경로
-guitar_midi_path = 'static/uploads/guitar_accompaniment.mid'  # 기타 반주 MIDI 출력 경로
-guitar_wav_path = 'static/uploads/guitar_accompaniment.wav'  # 기타 반주 WAV 출력 경로
-violin_midi_path = 'static/uploads/violin_accompaniment.mid'  # 바이올린 반주 MIDI 출력 경로
-violin_wav_path = 'static/uploads/violin_accompaniment.wav'  # 바이올린 반주 WAV 출력 경로
-drum_midi_path = 'static/uploads/drum_accompaniment.mid'  # 드럼 반주 MIDI 출력 경로
-drum_wav_path = 'static/uploads/drum_accompaniment.wav'  # 드럼 반주 WAV 출력 경로
-pad_midi_path = 'static/uploads/pad_accompaniment.mid'  # 패드 반주 MIDI 출력 경로
-pad_wav_path = 'static/uploads/pad_accompaniment.wav'  # 패드 반주 WAV 출력 경로
-cello_midi_path = 'static/uploads/cello_accompaniment.mid'  # 첼로 반주 MIDI 출력 경로
-cello_wav_path = 'static/uploads/cello_accompaniment.wav'  # 첼로 반주 WAV 출력 경로
-flute_midi_path = 'static/uploads/flute_accompaniment.mid'  # 플루트 반주 MIDI 출력 경로
-flute_wav_path = 'static/uploads/flute_accompaniment.wav'  # 플루트 반주 WAV 출력 경로
-soundfont_path = 'static/uploads/GeneralUser-GS.sf2'  # 기타 및 바이올린 음색을 위한 SoundFont 파일 경로
-final_output = 'static/uploads/final_output.wav'  # 최종 병합된 WAV 파일 경로
-
-guitar_midi_path = 'static/uploads/guitar_accompaniment.mid'  # 기타 반주 MIDI 출력 경로
-guitar_wav_path = 'static/uploads/guitar_accompaniment.wav'  # 기타 반주 WAV 출력 경로
-violin_midi_path = 'static/uploads/violin_accompaniment.mid'  # 바이올린 반주 MIDI 출력 경로
-violin_wav_path = 'static/uploads/violin_accompaniment.wav'  # 바이올린 반주 WAV 출력 경로
-drum_midi_path = 'static/uploads/drum_accompaniment.mid'  # 드럼 반주 MIDI 출력 경로
-drum_wav_path = 'static/uploads/drum_accompaniment.wav'  # 드럼 반주 WAV 출력 경로
-pad_midi_path = 'static/uploads/pad_accompaniment.mid'  # 패드 반주 MIDI 출력 경로
-pad_wav_path = 'static/uploads/pad_accompaniment.wav'  # 패드 반주 WAV 출력 경로
-cello_midi_path = 'static/uploads/cello_accompaniment.mid'  # 첼로 반주 MIDI 출력 경로
-cello_wav_path = 'static/uploads/cello_accompaniment.wav'  # 첼로 반주 WAV 출력 경로
-flute_midi_path = 'static/uploads/flute_accompaniment.mid'  # 플루트 반주 MIDI 출력 경로
-flute_wav_path = 'static/uploads/flute_accompaniment.wav'  # 플루트 반주 WAV 출력 경로
-oboe_midi_path = 'static/uploads/oboe_accompaniment.mid'  # 오보에 반주 MIDI 출력 경로
-oboe_wav_path = 'static/uploads/oboe_accompaniment.wav'  # 오보에 반주 WAV 출력 경로
-soundfont_path = 'static/uploads/GeneralUser-GS.sf2'  # 기타 및 바이올린 음색을 위한 SoundFont 파일 경로
-final_output = 'static/uploads/final_output.wav'  # 최종 병합된 WAV 파일 경로
-
-if __name__ == "__main__":
-    # 전체 실행
-    convert_sogo_to_midi(sogo_audio_path, sogo_midi_path)
-    generate_guitar_midi(sogo_midi_path, guitar_midi_path)
-    render_midi_to_wav(guitar_midi_path, guitar_wav_path, soundfont_path)
-    generate_violin_midi(sogo_midi_path, violin_midi_path)
-    render_midi_to_wav(violin_midi_path, violin_wav_path, soundfont_path)
-    generate_drum_midi(sogo_midi_path, drum_midi_path)
-    render_midi_to_wav(drum_midi_path, drum_wav_path, soundfont_path)
-    generate_pad_midi(sogo_midi_path, pad_midi_path)
-    render_midi_to_wav(pad_midi_path, pad_wav_path, soundfont_path)
-    generate_cello_midi(sogo_midi_path, cello_midi_path)
-    render_midi_to_wav(cello_midi_path, cello_wav_path, soundfont_path)
-    generate_flute_midi(sogo_midi_path, flute_midi_path)
-    render_midi_to_wav(flute_midi_path, flute_wav_path, soundfont_path)
-    generate_oboe_midi(sogo_midi_path, oboe_midi_path)
-    render_midi_to_wav(oboe_midi_path, oboe_wav_path, soundfont_path)
-
-
-
-    # 사용자에게 추천 목록 제공
-    print("추천 병합 목록:")
-    print("1: 소고 + 기타 + 첼로 + 플루트")
-    print("2: 소고 + 드럼 + 패드 + 오보에")
-    print("3: 소고 + 바이올린 + 첼로 + 기타")
-    print("4: 소고 + 드럼 + 기타 + 패드 + 플루트")
-    print("5: 소고 + 첼로 + 플루트 + 오보에")
-
-    # 사용자 선택 받기
-    user_choice = random.randint(1,5)#int(input("추천 조합 번호를 선택해주세요 (1-5): "))
-
-    # 추천 조합에 따라 선택된 파일 설정
-    recommended_combinations = {
-        1: [sogo_audio_path, guitar_wav_path, cello_wav_path, flute_wav_path],
-        2: [sogo_audio_path, drum_wav_path, pad_wav_path, oboe_wav_path],
-        3: [sogo_audio_path, violin_wav_path, cello_wav_path, guitar_wav_path],
-        4: [sogo_audio_path, drum_wav_path, guitar_wav_path, pad_wav_path, flute_wav_path],
-        5: [sogo_audio_path, cello_wav_path, flute_wav_path, oboe_wav_path]
-    }
-
-
-
-    # 선택한 파일들로 병합 수행
-    selected_wav_paths = recommended_combinations.get(user_choice, [])
-    if selected_wav_paths:
-        merge_selected_wavs(selected_wav_paths, final_output, background_volume_db=0, volume_db=0)
+            sound = 0.42 * np.diff(noise, prepend=0) * np.exp(-39 * t)
+        return sound * np.clip(np.minimum(t / 0.001, remain / 0.008), 0, 1)
+    if name == "guitar":
+        sound = (
+            np.sin(phase)
+            + 0.42 * np.sin(phase * 2.001)
+            + 0.26 * np.sin(phase * 3.004)
+            + 0.13 * np.sin(phase * 4)
+        ) * np.exp(-4.5 * t)
+        attack, release = 0.005, 0.06
+    elif name == "pad":
+        sound = (
+            np.sin(phase * 0.998)
+            + 0.65 * np.sin(phase * 1.002)
+            + 0.24 * np.sin(0.5 * phase)
+        )
+        attack, release = 0.19, 0.35
     else:
-        print("올바른 번호를 선택하지 않았습니다. 프로그램을 종료합니다.")
+        vibrato = 0.31 * np.sin(t * 32) * np.minimum(1, t * 6)
+        phi = phase + vibrato
+        if name == "violin":
+            sound = (
+                np.sin(phi)
+                + 0.44 * np.sin(2 * phi)
+                + 0.33 * np.sin(3 * phi)
+                + 0.19 * np.sin(5 * phi)
+            )
+            attack, release = 0.087, 0.16
+        elif name == "cello":
+            sound = np.sin(phi) + 0.38 * np.sin(2 * phi) + 0.17 * np.sin(3 * phi)
+            attack, release = 0.034, 0.125
+        elif name == "oboe":
+            sound = np.sin(phi) + 0.58 * np.sin(3 * phi) + 0.19 * np.sin(5 * phi)
+            attack, release = 0.047, 0.09
+        else:
+            sound = np.sin(phi) + 0.092 * np.sin(2 * phi)
+            attack, release = 0.051, 0.085
+    envelope = np.minimum(
+        1,
+        np.minimum(
+            t / min(attack, length / RATE * 0.25),
+            remain / min(release, length / RATE * 0.4),
+        ),
+    )
+    return sound * np.maximum(0, envelope) * 0.72
+
+
+def render(project, tracks, samples, stems=False):
+    output = np.zeros((len(samples), 2), dtype=np.float32)
+    parts = {}
+    peak = 0.0
+    for name, notes in tracks.items():
+        if name == "source":
+            part = reduce_noise(samples, project.strength)
+        else:
+            part = np.zeros(len(samples), dtype=np.float32)
+            cache = {}
+            for n in notes:
+                start = round(n.start * RATE / 1000)
+                length = min(len(samples) - start, round(n.duration * RATE / 1000))
+                if length < 2:
+                    continue
+                key = n.pitch, length
+                if key not in cache:
+                    cache[key] = _synth(name, *key)
+                part[start : start + length] += cache[key] * (n.velocity / 127)
+        _, _, pan, trim = VOICES[name]
+        gain = trim * project.levels[name] / 100
+        stereo = (
+            part[:, None]
+            * np.array(
+                [math.cos((1 + pan) * math.pi / 4), math.sin((1 + pan) * math.pi / 4)],
+                dtype=np.float32,
+            )
+            * gain
+        )
+        output += stereo
+        peak = max(peak, float(np.max(np.abs(stereo))))
+        if stems:
+            parts[name] = stereo
+    # One gain for every stem so their sum recreates the mix.
+    peak = max(peak, float(np.max(np.abs(output))))
+    normal = 0.93 / max(1.0, peak)
+    output *= normal
+    for track in parts.values():
+        track *= normal
+    if not np.any(np.abs(output) > 0.0001):
+        raise AudioError("emptyMix")
+    return output, parts
+
+
+def bundle(project, tracks, output, parts):
+    target = io.BytesIO()
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("mix.wav", write_audio(output))
+        archive.writestr("arrangement.mid", midi(project, tracks))
+        for name, stem in parts.items():
+            archive.writestr(f"stems/{name}.wav", write_audio(stem))
+        csv_data = io.StringIO()
+        writer = csv.writer(csv_data)
+        writer.writerow(["part", "start_ms", "duration_ms", "midi_note", "velocity"])
+        for name, notes in tracks.items():
+            for n in notes:
+                writer.writerow([name, n.start, n.duration, n.pitch, n.velocity])
+        archive.writestr("parts.csv", csv_data.getvalue())
+        archive.writestr(
+            "settings.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "bpm": project.bpm,
+                    "scale": project.scale,
+                    "tonic": project.tonic,
+                    "mode": project.mode,
+                    "levels": project.levels,
+                    "style": project.style,
+                    "snap": project.snap,
+                    "strength": project.strength,
+                },
+                indent=2,
+            ),
+        )
+    return target.getvalue()

@@ -1,0 +1,191 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
+const { chromium } = require("playwright");
+const root = process.env.TEST_URL || "http://127.0.0.1:5010";
+let browser;
+before(async () => {
+  browser = await chromium.launch({
+    channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+    args: [
+      "--mute-audio",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
+});
+after(async () => browser?.close());
+async function setup(t, width = 1220, path = "/") {
+  const page = await browser.newPage({ viewport: { width, height: 840 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => d.accept());
+  page.on("request", (r) => {
+    if (
+      !r.url().startsWith("blob:") &&
+      new URL(r.url()).origin !== new URL(root).origin
+    )
+      errors.push("external request");
+  });
+  page.setDefaultTimeout(5500);
+  await page.goto(new URL(path, root).href);
+  await page.waitForSelector("#roll button");
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  return page;
+}
+async function get(page, kind) {
+  await page.click("#export");
+  const download = page.waitForEvent("download");
+  await page.click("#get-" + kind);
+  return readFile(await (await download).path());
+}
+for (const [language, path, width] of [
+  ["ko", "/", 320],
+  ["en", "/en_main", 390],
+  ["ja", "/jpn", 790],
+  ["zh", "/zh_main", 1376],
+]) {
+  test("note editing, mixer, and playback in " + language, async (t) => {
+    const p = await setup(t, width, path);
+    assert.equal(await p.locator("html").getAttribute("lang"), language);
+    assert.equal(await p.locator("#roll button").count(), 16);
+    assert.equal(await p.inputValue("#bpm"), "120");
+    assert.equal(
+      await p.evaluate(() => document.documentElement.scrollWidth),
+      width,
+    );
+    await p.click("#guide");
+    await p.click("#close");
+    await p.locator("#roll button").first().focus();
+    await p.keyboard.press("ArrowRight");
+    assert.equal(await p.inputValue("#pitch"), "64");
+    await p.selectOption("#pitch", "67");
+    await p.click("#undo");
+    assert.equal(await p.inputValue("#pitch"), "64");
+    await p.click("#redo");
+    assert.equal(await p.inputValue("#pitch"), "67");
+    await p.click("#add");
+    assert.equal(await p.locator("#roll button").count(), 17);
+    await p.click("#delete");
+    await p.click("#air");
+    await p.click("#reset");
+    assert.equal(await p.isChecked("#on-flute"), true);
+    await p.click("#preview");
+    await p.waitForFunction(() => !document.querySelector("#player").paused);
+    assert.equal(await p.getAttribute("#mix", "aria-pressed"), "true");
+    await p.click("#original");
+    await p.click("#play");
+    await p.click("#on-drum");
+    assert.equal(await p.locator("#state.fresh").count(), 0);
+    await p.selectOption("#demo", "rhythm");
+    await p.waitForSelector("#roll.rhythmic");
+    assert.equal(await p.locator("#roll button").count(), 23);
+    assert.equal(await p.isDisabled("#pitch"), true);
+  });
+}
+test("four render outputs and editable project round trip", async (t) => {
+  const p = await setup(t);
+  await p.fill("#bpm", "132");
+  await p.locator("#bpm").blur();
+  await p.selectOption("#scale", "minor");
+  for (const [kind, header] of [
+    ["mix", "RIFF"],
+    ["pack", "PK"],
+    ["midi", "MThd"],
+    ["clean", "RIFF"],
+  ]) {
+    const file = await get(p, kind);
+    assert.equal(file.toString("ascii", 0, header.length), header);
+  }
+  const data = await get(p, "project");
+  assert.equal(JSON.parse(data).project.bpm, 132);
+  await p.click("#clear");
+  assert.equal(await p.locator("#roll button").count(), 0);
+  await p.setInputFiles("#project", {
+    name: "score.json",
+    mimeType: "application/json",
+    buffer: data,
+  });
+  await p.waitForSelector("#roll button");
+  assert.equal(await p.inputValue("#bpm"), "132");
+  assert.equal(await p.inputValue("#scale"), "minor");
+  assert.equal(await p.evaluate(() => localStorage.length), 0);
+});
+test("invalid and silent files preserve work, then valid audio replaces it", async (t) => {
+  const p = await setup(t, 390);
+  await p.setInputFiles("#project", {
+    name: "x.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("nothing"),
+  });
+  await p.waitForSelector("#alert");
+  assert.equal(await p.locator("#roll button").count(), 16);
+  const source = await (
+    await p.request.get(new URL("/api/demo/rhythm", root).href)
+  ).body();
+  const copy = Buffer.from(source);
+  copy.fill(0, 44);
+  await p.setInputFiles("#audioInput", {
+    name: "silent.wav",
+    mimeType: "audio/wav",
+    buffer: copy,
+  });
+  await p.waitForFunction(() =>
+    document.querySelector("#alert").textContent.includes("작아요"),
+  );
+  assert.equal(await p.locator("#roll button").count(), 16);
+  await p.setInputFiles("#audioInput", {
+    name: "lesson.wav",
+    mimeType: "audio/wav",
+    buffer: source,
+  });
+  await p.waitForSelector("#roll.rhythmic");
+  assert.equal(await p.locator("#title").textContent(), "lesson.wav");
+  await p.selectOption("#mode", "melody");
+  await p.click("#analyze");
+  await p.waitForSelector("#busy", { state: "hidden" });
+  assert.ok((await p.locator("#roll button").count()) > 0);
+});
+test("fake microphone cancellation and finish both release the stream", async (t) => {
+  const p = await setup(t);
+  await p.evaluate(() => {
+    const open = navigator.mediaDevices.getUserMedia.bind(
+      navigator.mediaDevices,
+    );
+    navigator.mediaDevices.getUserMedia = async (options) =>
+      (window.stream = await open(options));
+  });
+  await p.click("#mic");
+  await p.waitForSelector("#finish");
+  await p.click("#cancel");
+  assert.equal(await p.evaluate(() => window.stream.active), false);
+  await p.click("#mic");
+  await p.waitForSelector("#finish");
+  await p.waitForFunction(() =>
+    document.querySelector("#activity").textContent.includes("1 / 30"),
+  );
+  await p.click("#finish");
+  await p.waitForSelector("#busy", { state: "hidden" });
+  assert.equal(await p.evaluate(() => window.stream.active), false);
+  assert.equal(await p.locator("#title").textContent(), "직접 녹음");
+});
+test("restore works with every channel muted. invalid mix rejected", async (t) => {
+  const p = await setup(t);
+  for (const id of ["source", "guitar", "drum", "cello"])
+    await p.uncheck("#on-" + id);
+  await p.click("#preview");
+  await p.waitForSelector("#alert");
+  assert.match(await p.locator("#alert").textContent(), /믹서/);
+  const data = await get(p, "project");
+  await p.click("#clear");
+  await p.setInputFiles("#project", {
+    name: "work.json",
+    mimeType: "application/json",
+    buffer: data,
+  });
+  await p.waitForSelector("#roll button");
+  assert.equal(await p.locator("#parts input:checked").count(), 0);
+});
