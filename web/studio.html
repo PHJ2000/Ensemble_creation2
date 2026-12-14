@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#11131c" />
+    <title>소리이음 스튜디오</title>
+    <link rel="icon" href="/web/mark.svg" />
+    <link rel="stylesheet" href="/web/studio.css" />
+  </head>
+  <body>
+    <header id="top">
+      <div class="wordmark">
+        <img src="/web/mark.svg" width="36" height="36" alt="" />
+        <h1>소리이음 <small>Studio</small></h1>
+      </div>
+      <div class="project">
+        <input
+          id="title"
+          maxlength="80"
+          aria-label="곡 제목"
+          placeholder="제목 없는 곡"
+          spellcheck="false"
+        />
+        <span class="dot" id="saved"></span>
+      </div>
+      <nav aria-label="작업">
+        <a
+          class="btn"
+          data-icon="mic"
+          href="/"
+          target="_blank"
+          rel="noopener"
+          title="허밍을 국악기로 연주하기"
+          ><span>허밍 연주</span></a
+        >
+        <i class="sep"></i>
+        <button id="new" data-icon="plus" title="새 곡과 예제">
+          <span>새 곡</span>
+        </button>
+        <button id="open" data-icon="folder" title="프로젝트 또는 MIDI 열기">
+          <span>열기</span>
+        </button>
+        <input
+          id="file"
+          type="file"
+          hidden
+          accept=".json,.mid,.midi,application/json,audio/midi"
+        />
+        <button id="save" data-icon="save" title="프로젝트 저장 (Ctrl+S)">
+          <span>저장</span>
+        </button>
+        <button
+          id="export"
+          class="primary"
+          data-icon="export"
+          title="음원과 악보 내보내기"
+        >
+          <span>내보내기</span>
+        </button>
+        <button
+          class="square"
+          id="guide"
+          data-icon="help"
+          title="도움말과 단축키"
+        ></button>
+      </nav>
+    </header>
+
+    <div id="transport" role="region" aria-label="재생과 합성">
+      <div class="controls">
+        <button
+          class="square"
+          id="rewind"
+          data-icon="start"
+          title="처음으로 (Home)"
+        ></button>
+        <button
+          class="round"
+          id="play"
+          data-icon="play"
+          title="재생 (Space)"
+        ></button>
+        <button class="square" id="stop" data-icon="stop" title="정지"></button>
+        <button
+          class="square"
+          id="repeat"
+          data-icon="loop"
+          title="구간 반복"
+          aria-pressed="false"
+        ></button>
+        <button
+          class="square"
+          id="bounds"
+          data-icon="bounds"
+          title="반복할 마디 선택"
+        ></button>
+        <div class="counter" role="timer">
+          <b id="clock">00:00</b><span id="total"> / 00:00</span>
+        </div>
+      </div>
+      <div class="transport-tools">
+        <label class="speed"
+          ><input
+            type="number"
+            id="tempo"
+            min="52"
+            max="192"
+            aria-label="분당 박자 수"
+          />BPM</label
+        >
+        <button id="key" title="조성과 이조"></button>
+        <button id="meter" title="박자 설정"></button>
+        <i class="sep"></i>
+        <button
+          class="square"
+          id="metronome"
+          data-icon="metro"
+          title="메트로놈"
+          aria-pressed="false"
+        ></button>
+      </div>
+      <div class="playmode">
+        <div class="seg">
+          <button
+            id="quick"
+            aria-pressed="true"
+            title="편집 즉시 악기 가이드로 재생"
+          >
+            미리 듣기
+          </button>
+          <button
+            id="master"
+            aria-pressed="false"
+            disabled
+            title="합성한 음원 재생"
+          >
+            합성음
+          </button>
+        </div>
+        <button class="mint" id="render" data-icon="wave">
+          <span>노래 합성</span>
+        </button>
+      </div>
+      <div id="rendering" role="status" hidden>
+        <span id="stage">준비 중</span>
+        <progress
+          id="progress"
+          max="100"
+          value="0"
+          aria-label="합성 진행률"
+        ></progress>
+        <button id="cancel">취소</button>
+      </div>
+    </div>
+
+    <main id="desk">
+      <aside aria-label="곡 만들기와 소리 조절">
+        <div id="tabs" class="seg">
+          <button data-tab="write" aria-pressed="true" data-icon="pen">
+            작곡
+          </button>
+          <button data-tab="mix" aria-pressed="false" data-icon="mix">
+            믹서
+          </button>
+        </div>
+        <div class="sidepanel" id="write">
+          <div class="labelrow">
+            <h2>편곡 스타일</h2>
+            <button class="link" id="sound" data-icon="knob">잔향 48</button>
+          </div>
+          <div class="styles" aria-label="편곡 스타일" role="group">
+            <button data-style="film" data-icon="film">영화음악</button>
+            <button data-style="chamber" data-icon="piano">실내악</button>
+            <button data-style="motion" data-icon="bolt">질주</button>
+          </div>
+          <div class="labelrow">
+            <label class="h" for="lead">주선율</label>
+            <label class="switch"
+              ><input type="checkbox" id="harmony" />후렴 화음</label
+            >
+          </div>
+          <select id="lead" class="wide">
+            <option value="singer">CHiAKi · 한국어 보컬</option>
+            <option value="violin">바이올린</option>
+            <option value="flute">플루트</option>
+            <option value="oboe">오보에</option>
+            <option value="cello">첼로</option>
+            <option value="piano">피아노</option>
+            <option value="horn">호른</option>
+          </select>
+          <div class="labelrow">
+            <label class="h" for="lyrics">가사</label>
+            <button class="link" id="helpLyrics" data-icon="info">
+              입력 방법
+            </button>
+            <span id="count"></span>
+          </div>
+          <div class="lyrics">
+            <textarea
+              id="lyrics"
+              placeholder="한 줄에 한 구절씩 적어 주세요."
+              spellcheck="false"
+            ></textarea>
+            <div id="tags">
+              <button data-tag="절">+ 절</button
+              ><button data-tag="후렴">+ 후렴</button>
+              <button data-tag="간주">+ 간주</button
+              ><button class="link" id="exampleLyrics" hidden>
+                예시 가사 넣기
+              </button>
+              <button class="link" id="clearLyrics">비우기</button>
+            </div>
+          </div>
+          <p class="short" id="lyricInfo"></p>
+          <div class="row options">
+            <label class="switch"
+              ><input id="bookends" type="checkbox" checked />전주와
+              마무리</label
+            >
+            <button
+              id="variation"
+              class="link"
+              data-icon="dice"
+              title="새로 작곡할 때 쓸 변주 번호"
+            >
+              변주 1
+            </button>
+          </div>
+          <div class="row compose">
+            <button class="box" id="apply">가사만 적용</button>
+            <button class="soft" id="compose" data-icon="wand">
+              새로 작곡
+            </button>
+          </div>
+        </div>
+        <div class="sidepanel" id="mix" hidden>
+          <div class="labelrow">
+            <h2>트랙 믹서</h2>
+            <button id="resetMix" class="link" data-icon="undo">초기화</button>
+          </div>
+          <div id="faders"></div>
+          <p class="short">
+            M은 음소거, S는 선택한 트랙만 재생해요. 합성 후에도 바로 조절할 수
+            있어요.
+          </p>
+        </div>
+        <div class="sidefoot">
+          <button class="link" id="engine">
+            <span class="dot"></span><span>음원 확인 중</span>
+          </button>
+          <button class="link" id="credit">음원 정보</button>
+        </div>
+      </aside>
+
+      <section id="workspace" aria-label="악보 편집">
+        <section class="map panel" aria-labelledby="mapHeading">
+          <div class="panelbar">
+            <h2 id="mapHeading">곡 구성</h2>
+            <span id="stats"></span>
+            <span class="spacer"></span>
+            <button id="chords" data-icon="wand">코드 추천</button>
+            <button id="bar" class="box" data-icon="bars">마디 편집</button>
+          </div>
+          <canvas id="map" height="128" aria-hidden="true"></canvas>
+          <input
+            type="range"
+            min="0"
+            max="10000"
+            value="0"
+            step="1"
+            id="seek"
+            aria-label="곡에서 재생 위치 이동"
+          />
+        </section>
+
+        <section class="panel edit" aria-labelledby="rollHeading">
+          <div class="panelbar rollbar">
+            <h2 id="rollHeading">피아노 롤</h2>
+            <select id="part" aria-label="편집할 악기">
+              <option value="lead">주선율</option>
+            </select>
+            <button
+              id="undo"
+              data-icon="undo"
+              class="square"
+              title="실행 취소 (Ctrl+Z)"
+            ></button>
+            <button
+              id="redo"
+              data-icon="redo"
+              class="square"
+              title="다시 실행 (Ctrl+Shift+Z)"
+            ></button>
+            <i class="sep"></i>
+            <div class="seg" id="tools">
+              <button
+                data-tool="select"
+                data-icon="cursor"
+                aria-pressed="true"
+                title="음표 선택과 이동 (V)"
+              ></button>
+              <button
+                data-tool="draw"
+                data-icon="pen"
+                aria-pressed="false"
+                title="음표 그리기 (P)"
+              ></button>
+              <button
+                data-tool="erase"
+                data-icon="erase"
+                aria-pressed="false"
+                title="음표 지우기 (E)"
+              ></button>
+            </div>
+            <span class="spacer"></span>
+            <button
+              class="square"
+              id="ghost"
+              data-icon="layers"
+              aria-pressed="true"
+              title="반주 음표 표시"
+            ></button>
+            <button
+              class="square"
+              id="follow"
+              data-icon="follow"
+              aria-pressed="true"
+              title="재생 위치 따라가기"
+            ></button>
+            <select id="snap" aria-label="편집 격자">
+              <option value="1">1/16</option>
+              <option value="2">1/8</option>
+              <option value="4">1/4</option>
+            </select>
+            <div class="seg" id="zoom">
+              <button data-icon="minus" id="smaller" title="가로 축소"></button>
+              <button data-icon="plus" id="larger" title="가로 확대"></button>
+            </div>
+          </div>
+          <div class="ruler">
+            <button
+              id="locate"
+              title="선택한 음표로 이동"
+              data-icon="target"
+            ></button
+            ><canvas id="ruler" aria-hidden="true"></canvas>
+          </div>
+          <div id="piano">
+            <canvas id="keys" aria-hidden="true"></canvas>
+            <div
+              id="roll"
+              tabindex="0"
+              role="group"
+              aria-label="피아노 롤. 좌우로 음표 선택, 위아래로 반음씩 이동, Delete로 삭제"
+              aria-describedby="rollHint"
+            >
+              <div id="sheet">
+                <canvas id="grid" aria-hidden="true"></canvas>
+              </div>
+            </div>
+            <div id="cursor" hidden></div>
+          </div>
+          <div class="inforow">
+            <span id="rollHint"
+              >빈 칸을 두 번 누르면 음표 추가 · 음표 끝을 끌어 길이 조절</span
+            >
+            <span class="spacer"></span><span id="position"></span>
+          </div>
+        </section>
+
+        <section class="panel inspector" aria-label="선택한 음표 편집">
+          <div class="panelbar">
+            <h2>음표</h2>
+            <button
+              id="prev"
+              class="square"
+              title="이전 음표"
+              data-icon="prev"
+            ></button>
+            <span id="index"></span>
+            <button
+              id="next"
+              class="square"
+              title="다음 음표"
+              data-icon="next"
+            ></button>
+            <button
+              id="hear"
+              class="square"
+              data-icon="speaker"
+              title="선택한 음표의 음높이 듣기"
+            ></button>
+            <span id="pronounce"></span>
+            <button class="soft" id="manual" hidden>파트 설정</button>
+            <span class="spacer"></span>
+            <button class="box" id="insert" data-icon="plus">추가</button>
+            <button
+              class="square"
+              id="delete"
+              data-icon="trash"
+              title="음표 삭제"
+            ></button>
+          </div>
+          <fieldset id="fields">
+            <label
+              >가사<input
+                id="syllable"
+                maxlength="3"
+                autocomplete="off"
+                spellcheck="false"
+            /></label>
+            <label
+              >발음<input
+                id="phonetic"
+                maxlength="3"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="자동"
+            /></label>
+            <label>음높이<select id="pitch"></select></label>
+            <label>시작 칸<input type="number" id="at" min="1" /></label>
+            <label
+              >길이<input type="number" id="length" min="1" max="16"
+            /></label>
+            <label class="slider"
+              ><span>세기 <output for="velocity"></output></span
+              ><input type="range" id="velocity" min="1" max="127"
+            /></label>
+            <label class="slider"
+              ><span>비브라토 <output for="vibrato"></output></span
+              ><input type="range" id="vibrato" min="0" max="100"
+            /></label>
+            <label class="slider"
+              ><span>굴림 <output for="slide"></output></span
+              ><input type="range" id="slide" min="-100" max="100" step="1"
+            /></label>
+          </fieldset>
+        </section>
+      </section>
+    </main>
+    <footer>
+      <span id="now"></span><span class="spacer"></span><span id="banks"></span>
+      <a
+        href="https://chiaki.ch/en/character/chiaki#chiaki-terms"
+        rel="noopener noreferrer"
+        target="_blank"
+        >Vocal · CHiAKi (DiffSinger) v1.8.1</a
+      >
+    </footer>
+    <dialog id="modal" aria-labelledby="heading">
+      <div class="modal-head">
+        <h2 id="heading"></h2>
+        <button
+          id="close"
+          data-icon="close"
+          class="square"
+          title="닫기"
+        ></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <noscript>소리이음 스튜디오를 쓰려면 JavaScript를 켜 주세요.</noscript>
+    <script type="module" src="/web/studio.js"></script>
+  </body>
+</html>

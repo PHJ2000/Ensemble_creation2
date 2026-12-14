@@ -1,0 +1,180 @@
+"""Use the same offline hum-to-instrument engine without a display."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+import soundfile as sf
+import soxr
+
+from process_audio import RATE, AudioError, read_audio
+
+from .catalog import INDEX, RANGES
+from .example import TUNES, example
+from .export import FORMATS, archive, audio, midi, project
+from .listen import transcribe
+from .play import perform, source
+from .score import RHYTHMS, Score, ScoreError
+
+
+def read_file(path, offset=None, seconds=None):
+    """Only decode the selected excerpt. Never silently truncate a whole file."""
+    with sf.SoundFile(path) as f:
+        if not 8000 <= f.samplerate <= 192000 or f.channels > 8:
+            raise ScoreError("8~192 kHz, 8채널 이하 파일을 사용하세요.")
+        if offset is None and seconds is None and len(f) > 30 * f.samplerate:
+            raise ScoreError(
+                "30초보다 긴 녹음이에요. --start와 --seconds로 구간을 지정하세요."
+            )
+        start = 0 if offset is None else offset
+        span = 30 if seconds is None else seconds
+        if not 0 <= start < len(f) / f.samplerate or not 0.3 <= span <= 30:
+            raise ScoreError("시작 초와 길이(0.3~30초)를 확인해 주세요.")
+        f.seek(round(f.samplerate * start))
+        x = f.read(round(span * f.samplerate), dtype="float32", always_2d=True).mean(
+            axis=1
+        )
+        if len(x) < f.samplerate * 0.3:
+            raise AudioError("length")
+        return soxr.resample(x, f.samplerate, RATE)
+
+
+def write(path, chunks, force):
+    if path.exists() and not force:
+        raise ScoreError("같은 이름이 있어요. 경로를 바꾸거나 --force를 사용하세요.")
+    with tempfile.TemporaryDirectory(dir=path.parent) as work:
+        temp = Path(work) / "output"
+        with temp.open("wb") as out:
+            for chunk in chunks:
+                out.write(chunk)
+        if force:
+            os.replace(temp, path)
+        else:
+            os.link(temp, path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="소리이음 · 허밍을 국악기로 연주합니다."
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--example", choices=tuple(TUNES))
+    mode.add_argument("--audio", type=Path, help="허밍 녹음 WAV, FLAC, MP3 등")
+    mode.add_argument("--project", type=Path, help="편집한 .hum.json 프로젝트")
+    mode.add_argument("--check", action="store_true", help="내장 국악기 파일 검사")
+    parser.add_argument(
+        "-o", "--output", type=Path, help="WAV, MP3, FLAC, MID, ZIP, JSON"
+    )
+    parser.add_argument("--instrument", choices=tuple(RANGES))
+    parser.add_argument("--register", choices=["auto", "same", "up", "down"])
+    parser.add_argument("--ensemble", choices=["solo", "pair", "group"])
+    parser.add_argument("--rhythm", choices=tuple(RHYTHMS))
+    parser.add_argument(
+        "--follow",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="장단이 허밍 속도 변화를 따라가게 조절",
+    )
+    parser.add_argument("--start", type=float)
+    parser.add_argument("--seconds", type=float)
+    parser.add_argument(
+        "--with-hum", action="store_true", help="오디오 믹스에만 허밍 원음을 포함"
+    )
+    parser.add_argument("--bpm", type=int)
+    parser.add_argument("--expression", type=int)
+    parser.add_argument("--snap", type=int)
+    parser.add_argument("--title")
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.check:
+            for key in INDEX:
+                source(key)
+            print(
+                f"국악기 {len(INDEX)}종 검사 통과 · {sum(len(v['slices']) for v in INDEX.values())}개 음원 조각"
+            )
+            return
+        if not args.output:
+            parser.error("-o 출력 경로를 지정하세요.")
+        if not args.audio and (args.start is not None or args.seconds is not None):
+            parser.error("--start와 --seconds는 --audio와 함께 사용하세요.")
+        if (args.audio or args.project) and (
+            args.audio or args.project
+        ).resolve() == args.output.resolve():
+            parser.error("입력과 출력 경로를 다르게 지정하세요.")
+        kind = args.output.suffix.lower().lstrip(".")
+        kind = {"json": "project", "zip": "pack", "midi": "mid"}.get(kind, kind)
+        if kind not in FORMATS:
+            parser.error("지원하는 확장자를 지정하세요.")
+        if kind in ("mid", "project") and args.with_hum:
+            parser.error("오디오 파일과 ZIP에서 --with-hum을 사용할 수 있어요.")
+        if args.project:
+            if args.project.stat().st_size > 2 * 1024 * 1024:
+                raise AudioError("size")
+            data = json.loads(args.project.read_text(encoding="utf-8-sig"))
+            score = Score.parse(data)
+            x = None
+            if args.with_hum:
+                if not isinstance(data.get("audio"), str):
+                    raise ScoreError("프로젝트에 원음이 없어요.")
+                x = read_audio(base64.b64decode(data["audio"], validate=True))
+        else:
+            if args.example:
+                x = example(args.example)
+                title = TUNES[args.example][0]
+            else:
+                x = read_file(args.audio, args.start, args.seconds)
+                title = "나의 허밍"
+            take = transcribe(x)
+            score = Score(take.duration, take.notes, take.bpm, title)
+        changes = {
+            key: getattr(args, key)
+            for key in (
+                "title",
+                "instrument",
+                "register",
+                "rhythm",
+                "bpm",
+                "ensemble",
+                "expression",
+                "snap",
+                "follow",
+            )
+            if getattr(args, key) is not None
+        }
+        score = Score.parse(replace(score, **changes).data())
+        hum = x if args.with_hum else None
+        if kind == "mid":
+            chunks = [midi(score)]
+        elif kind == "project":
+            chunks = [project(score)]
+        else:
+            performance = perform(score)
+            chunks = (
+                archive(performance, hum)
+                if kind == "pack"
+                else [audio(performance.mix(hum), score, performance.events, kind)]
+            )
+        write(args.output, chunks, args.force)
+        print(
+            f"{score.title} · {len(score.notes)}음 · {INDEX[score.instrument]['name']} · {score.bpm} BPM · {args.output}"
+        )
+    except AudioError as exc:
+        message = {
+            "silent": "녹음 소리가 작아요.",
+            "noNotes": "음높이를 찾지 못했어요.",
+            "length": "0.3초 이상 녹음해 주세요.",
+        }.get(str(exc), "녹음 파일을 확인해 주세요.")
+        parser.exit(1, message + "\n")
+    except (OSError, ValueError, RecursionError, sf.LibsndfileError) as exc:
+        parser.exit(1, f"{exc}\n")
+
+
+if __name__ == "__main__":
+    main()

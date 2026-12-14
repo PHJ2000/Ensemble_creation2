@@ -1180,3 +1180,14 @@ dialog > .row {
   width: 100%;
   min-width: 0;
 }
+
+.auditionNote.tips {
+  margin: 10px 0 14px;
+  gap: 6px;
+}
+.tips a, #toStudio {
+  color: var(--purple);
+  font-size: 13px;
+  font-weight: 680;
+  text-underline-offset: 3px;
+}

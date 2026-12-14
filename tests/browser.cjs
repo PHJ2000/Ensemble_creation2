@@ -15,7 +15,7 @@ before(async () => {
   });
 });
 after(async () => browser?.close());
-async function setup(t, width = 1220, path = "/") {
+async function setup(t, width = 1220, path = "/record") {
   const page = await browser.newPage({ viewport: { width, height: 840 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -43,7 +43,7 @@ async function get(page, kind) {
   return readFile(await (await download).path());
 }
 for (const [language, path, width] of [
-  ["ko", "/", 320],
+  ["ko", "/record", 320],
   ["en", "/en_main", 390],
   ["ja", "/jpn", 790],
   ["zh", "/zh_main", 1376],

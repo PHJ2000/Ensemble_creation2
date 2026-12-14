@@ -1,0 +1,478 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
+const pw = require("playwright");
+const engine = process.env.TEST_ENGINE || "chromium";
+const root = process.env.TEST_URL || "http://127.0.0.1:5010";
+let browser;
+before(async () => {
+  browser = await pw[engine].launch(
+    engine === "chromium"
+      ? {
+          channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+          args: ["--mute-audio", "--use-fake-device-for-media-stream"],
+        }
+      : {},
+  );
+});
+after(async () => browser?.close());
+async function pageFor(t, width = 1280, init) {
+  const p = await browser.newPage({
+    viewport: { width, height: 890 },
+    locale: "ko-KR",
+  });
+  const errors = [];
+  p.setDefaultTimeout(9500);
+  p.on("dialog", (d) => d.accept());
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("request", (r) => {
+    if (
+      !r.url().startsWith("blob:") &&
+      new URL(r.url()).origin !== new URL(root).origin
+    )
+      errors.push("network");
+  });
+  t.after(async () => {
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+  if (init) await p.addInitScript(init);
+  await p.goto(root);
+  await p.waitForSelector("[data-patch=haegeum]", { state: "attached" });
+  return p;
+}
+const waitForTake = (p) =>
+  p.waitForFunction(
+    () =>
+      !document.querySelector("#work").hidden &&
+      !document.querySelector("#play").disabled &&
+      document.querySelector("#octave").textContent !== "",
+  );
+async function example(p, key = "ripple") {
+  await p.click("[data-tune=" + key + "]");
+  await waitForTake(p);
+  await p.waitForFunction(() =>
+    document.querySelector("#play").title.includes("일시"),
+  );
+  await p.click("#play");
+}
+async function download(p, kind, include = false) {
+  await p.click(kind === "project" ? "#save" : "#export");
+  if (kind !== "project") await p.selectOption("#format", kind);
+  if (include) await p.check("#voice");
+  const pending = p.waitForEvent("download");
+  await p.click("#download");
+  return readFile(await (await pending).path());
+}
+async function project(p, include = false) {
+  return JSON.parse(await download(p, "project", include));
+}
+test("a hummed example reaches the actual sampler, compares and loops", async (t) => {
+  const p = await pageFor(t);
+  const requests = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/play")) requests.push(r.postDataJSON());
+  });
+  await example(p, "wind");
+  assert.equal(await p.textContent("#count"), "37음");
+  assert.equal(await p.inputValue("#bpm"), "84");
+  assert.equal(await p.locator("#mixer input").count(), 6);
+  assert.ok(requests[0].score.notes.length);
+  assert.ok(!JSON.stringify(requests).includes('"audio"'));
+  await p.click("[data-listen=hum]");
+  await p.waitForFunction(
+    () => document.querySelector("#clock").textContent !== "0:00.0",
+  );
+  await p.click("[data-listen=both]");
+  await p.click("#repeat");
+  await p.click("#noteLoop");
+  assert.ok(+(await p.inputValue("#loopB")) < 1.4);
+  await p.click("#repeat");
+  await p.click("[data-patch=daegeum]");
+  await waitForTake(p);
+  assert.match(await p.textContent("#octave"), /옥타브 위/);
+  await p.selectOption("#register", "same");
+  await waitForTake(p);
+  assert.match(await p.textContent("#octave"), /같은/);
+  await p.click("[data-group=solo]");
+  await p.selectOption("#rhythm", "none");
+  await waitForTake(p);
+  assert.equal(await p.locator("#mixer input").count(), 2);
+});
+test("manual note, expression, split, merge, undo and file round-trip", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  await p.selectOption("#pitch", "52");
+  await p.selectOption("#style", "slide");
+  await p.click("#restart");
+  await p.click("#split");
+  assert.equal(await p.textContent("#count"), "16음");
+  await p.click("#prev");
+  await p.click("#join");
+  assert.equal(await p.textContent("#count"), "15음");
+  await p.click("#undo");
+  assert.equal(await p.textContent("#count"), "16음");
+  await p.click("#redo");
+  await waitForTake(p);
+  const data = await project(p, true);
+  assert.equal(data.notes[0].pitch, 52);
+  assert.equal(data.notes[0].style, "slide");
+  assert.equal(data.notes.length, 15);
+  assert.equal(
+    Buffer.from(data.audio, "base64").toString("ascii", 0, 4),
+    "RIFF",
+  );
+  await p.click("#back");
+  await p.setInputFiles("#file", {
+    name: "save.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(data)),
+  });
+  await waitForTake(p);
+  assert.equal(await p.inputValue("#pitch"), "52");
+  assert.equal(await p.locator("[data-listen=hum]").isEnabled(), true);
+  const clean = await project(p);
+  assert.equal(clean.audio, undefined);
+  delete data.audio;
+  assert.deepEqual(clean, data);
+  await p.setInputFiles("#file", {
+    name: "only.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(clean)),
+  });
+  await p.waitForFunction(
+    () => document.querySelector("[data-listen=hum]").disabled,
+  );
+  assert.equal(await p.locator("#retry").isVisible(), false);
+});
+test("stereo, MIDI, MP3 and FLAC, default files exclude the original", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  const requests = [];
+  p.on("request", (r) => {
+    if (r.url().includes("/api/hum/file/")) requests.push(r.postDataJSON());
+  });
+  for (const [type, header] of [
+    ["wav", "RIFF"],
+    ["mid", "MThd"],
+    ["mp3", "ID3"],
+    ["flac", "fLaC"],
+    ["pack", "PK"],
+  ]) {
+    const bytes = await download(p, type);
+    assert.equal(bytes.toString("ascii", 0, header.length), header);
+    if (type === "wav") assert.equal(bytes.readUInt16LE(22), 2);
+  }
+  assert.ok(requests.every((x) => !x.audio));
+  await download(p, "wav", true);
+  assert.ok(requests.at(-1).withHum && requests.at(-1).audio);
+});
+test("record using a generated tone, monitor without feedback, release capture", async (t) => {
+  const p = await pageFor(t, 1140, () => {
+    window.fake = { tracks: [], started: [] };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        enumerateDevices: async () => [
+          { kind: "audioinput", deviceId: "test", label: "Test microphone" },
+        ],
+        getUserMedia: async () => {
+          const ctx = new AudioContext();
+          await ctx.resume();
+          const out = ctx.createMediaStreamDestination();
+          const tone = ctx.createOscillator();
+          const gain = ctx.createGain();
+          gain.gain.value = 0.22;
+          tone.frequency.value = 220;
+          tone.connect(gain).connect(out);
+          tone.start();
+          window.fake.tone = tone;
+          window.fake.tracks.push(out.stream.getAudioTracks()[0]);
+          return out.stream;
+        },
+      },
+    });
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer?.sampleRate === 32000)
+        window.fake.started.push({
+          rate: this.playbackRate.value,
+          loop: this.loop,
+        });
+      return start.apply(this, args);
+    };
+  });
+  await p.click("#mic");
+  await p.waitForSelector("#start:enabled");
+  await p.selectOption("#liveInstrument", "haegeum");
+  assert.equal(await p.isChecked("#monitor"), false);
+  await p.check("#monitor");
+  await p.waitForFunction(() => window.fake.started.length >= 1);
+  await p.click("#start");
+  await p.waitForTimeout(720);
+  await p.evaluate(() => (window.fake.tone.frequency.value = 329.628));
+  await p.waitForFunction(() => window.fake.started.length >= 2);
+  await p.waitForTimeout(630);
+  await p.click("#start");
+  await waitForTake(p);
+  const data = await project(p);
+  assert.equal(data.instrument, "haegeum");
+  assert.deepEqual(
+    data.notes.map((n) => n.pitch),
+    [57, 64],
+  );
+  assert.equal(
+    await p.evaluate(() =>
+      window.fake.tracks.every((t) => t.readyState === "ended"),
+    ),
+    true,
+  );
+  assert.equal(
+    await p.evaluate(() => window.fake.started.every((t) => t.loop)),
+    true,
+  );
+  await p.click("#again");
+  await p.waitForSelector("#start:enabled");
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(() =>
+    window.fake.tracks.every((t) => t.readyState === "ended"),
+  );
+  assert.equal(await p.textContent("#count"), "2음");
+  await p.click("#again");
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForTimeout(760);
+  await p.evaluate(() =>
+    window.fake.tracks.at(-1).dispatchEvent(new Event("ended")),
+  );
+  await p.waitForFunction(() =>
+    document
+      .getElementById("notice")
+      .textContent.includes("마이크 연결이 끊겨서"),
+  );
+  await waitForTake(p);
+  assert.deepEqual(
+    (await project(p)).notes.map((n) => n.pitch),
+    [57],
+  );
+});
+test("denied microphone and invalid projects leave the current work intact", async (t) => {
+  const p = await pageFor(t, 900, () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          throw new DOMException("Denied", "NotAllowedError");
+        },
+      },
+    });
+  });
+  await example(p);
+  await p.click("#again");
+  await p.waitForFunction(() =>
+    document.querySelector("#micTip").textContent.includes("권한"),
+  );
+  await p.keyboard.press("Escape");
+  await p.setInputFiles("#file", {
+    name: "bad.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('{"version":"wrong"}'),
+  });
+  await p.waitForSelector("#notice.problem");
+  assert.equal(await p.textContent("#count"), "15음");
+});
+test("choose an excerpt from a long recording, then send only edited notes to the studio", async (t) => {
+  const p = await pageFor(t);
+  const wav = await (
+    await p.request.get(new URL("/api/hum/example/wind", root).href)
+  ).body();
+  const double = Buffer.concat([wav, wav.subarray(44)]);
+  double.writeUInt32LE(double.length - 8, 4);
+  double.writeUInt32LE(double.length - 44, 40);
+  await p.setInputFiles("#file", {
+    name: "long.wav",
+    mimeType: "audio/wav",
+    buffer: double,
+  });
+  await p.fill("#from", "0");
+  await p.fill("#duration", "7");
+  await p.click("#checkClip");
+  await p.click("#import");
+  await waitForTake(p);
+  await p.selectOption("#pitch", "62");
+  const popup = p.waitForEvent("popup");
+  await p.click("#toStudio");
+  const q = await popup;
+  q.setDefaultTimeout(12000);
+  await q.waitForFunction(
+    () => document.querySelector("#stats")?.textContent?.length,
+  );
+  assert.equal(await q.inputValue("#pitch"), "62");
+  for (const page of [p, q])
+    assert.equal(
+      await page.evaluate(() => sessionStorage.getItem("sori-take")),
+      null,
+    );
+  await q.close();
+});
+for (const width of [320, 750, 1080]) {
+  test("home and editable performance fit " + width + "px", async (t) => {
+    const p = await pageFor(t, width);
+    const fits = () =>
+      p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    assert.ok(await fits());
+    await example(p, "spring");
+    await p.click("#zoom");
+    assert.ok(await fits());
+    await p.click("#fit");
+    assert.ok(await fits());
+  });
+}
+test("failed detection offers the original in memory without replacing a good song", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  const wav = await (
+    await p.request.get(new URL("/api/hum/example/ripple", root).href)
+  ).body();
+  wav.fill(0, 44);
+  await p.setInputFiles("#file", {
+    name: "quiet.wav",
+    mimeType: "audio/wav",
+    buffer: wav,
+  });
+  await p.waitForSelector("#unheard[open]");
+  assert.match(await p.textContent("#explain"), /작아요|거의 없어요/);
+  const pending = p.waitForEvent("download");
+  await p.click("#saveRaw");
+  const bytes = await readFile(await (await pending).path());
+  assert.equal(bytes.length, wav.length);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.textContent("#count"), "15음");
+});
+test("trim unused ends without breaking comparison, undo or reanalysis", async (t) => {
+  const p = await pageFor(t);
+  await example(p, "wind");
+  const original = await project(p, true);
+  await p.click("#repeat");
+  await p.click("#tighten");
+  await waitForTake(p);
+  assert.equal(await p.isVisible("#loops"), false);
+  const shorter = await project(p, true);
+  assert.equal(shorter.notes[0].start, 140);
+  assert.ok(shorter.duration < original.duration);
+  assert.ok(shorter.audio.length < original.audio.length);
+  assert.equal(
+    shorter.notes[1].start - shorter.notes[0].start,
+    original.notes[1].start - original.notes[0].start,
+  );
+  await p.click("#undo");
+  await waitForTake(p);
+  assert.deepEqual(await project(p, true), original);
+  await p.click("#redo");
+  await waitForTake(p);
+  await p.click("#precision summary");
+  await p.click("#retry");
+  await p.waitForFunction(() =>
+    document.querySelector("#notice").textContent.includes("다시 찾았어요"),
+  );
+  await waitForTake(p);
+  assert.equal(await p.textContent("#count"), "37음");
+});
+test("selecting an instrument after listening to the hum plays it, even when the first preview is busy", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  await p.click("[data-listen=hum]");
+  let tries = 0;
+  await p.route("**/api/hum/play", (route) =>
+    ++tries === 1
+      ? route.fulfill({ status: 429, json: { error: "occupied" } })
+      : route.continue(),
+  );
+  await p.click("[data-patch=danso]");
+  await waitForTake(p);
+  assert.equal(tries, 2);
+  assert.equal(
+    await p.getAttribute("[data-listen=music]", "aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await p.getAttribute("[data-patch=danso]", "aria-pressed"),
+    "true",
+  );
+});
+test("tempo following is optional, stored and only offered for measured jangdan", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  assert.equal(await p.isVisible("#follow"), false);
+  await p.selectOption("#rhythm", "jajinmori");
+  await p.check("#follow");
+  await waitForTake(p);
+  const s = await project(p);
+  assert.equal(s.follow, true);
+  assert.equal(s.rhythm, "jajinmori");
+  await p.selectOption("#rhythm", "free");
+  assert.equal(await p.isVisible("#follow"), false);
+});
+
+test("a native save dialog cancellation keeps edited notes marked unsaved", async (t) => {
+  const p = await pageFor(t, 1280, () => {
+    window.sorieumSaveFeedback = true;
+    let attempt = 0;
+    HTMLAnchorElement.prototype.click = function () {
+      const detail = {
+        url: this.href,
+        result: attempt++ ? "saved" : "cancelled",
+      };
+      window.dispatchEvent(
+        new CustomEvent("sorieum-save", {
+          detail: { url: "other", result: "saved" },
+        }),
+      );
+      window.dispatchEvent(new CustomEvent("sorieum-save", { detail }));
+    };
+  });
+  await example(p);
+  await p.click("[data-patch=daegeum]");
+  assert.ok(await p.isVisible("#dirty"));
+  for (const ok of [false, true]) {
+    await p.click("#save");
+    await p.click("#download");
+    await p.waitForFunction(
+      (w) => document.getElementById("notice").textContent.includes(w),
+      ok ? "저장했어요" : "취소했어요",
+    );
+    assert.equal(await p.isVisible("#dirty"), !ok);
+    assert.equal(await p.textContent("#count"), "15음");
+  }
+});
+
+test("the original hum exercises offer optional lyrics that fit and protect edits", async (t) => {
+  const p = await pageFor(t, 1000);
+  for (const [key, lyrics, n] of [
+    ["wind", "바람아", 37],
+    ["ripple", "하얀 달이", 15],
+    ["spring", "꽃피는 봄이", 31],
+  ]) {
+    await example(p, key);
+    const popup = p.waitForEvent("popup");
+    await p.click("#toStudio");
+    const q = await popup;
+    q.setDefaultTimeout(12000);
+    await q.waitForSelector("#exampleLyrics:visible");
+    assert.equal(await q.inputValue("#lyrics"), "");
+    await q.fill("#lyrics", "별");
+    assert.equal(await q.isVisible("#exampleLyrics"), false);
+    await q.click("#clearLyrics");
+    await q.click("#exampleLyrics");
+    assert.ok((await q.inputValue("#lyrics")).startsWith(lyrics));
+    await q.click("#apply");
+    const response = q.waitForResponse((r) => r.url().endsWith("/edit/sing"));
+    await q
+      .getByText(/함께 부르기$/)
+      .last()
+      .click();
+    const data = await (await response).json();
+    assert.equal(data.song?.lead, "singer", data.error);
+    assert.equal(data.song.notes.length, n);
+    await q.close();
+    await p.click("#back");
+  }
+});

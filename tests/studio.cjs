@@ -1,0 +1,287 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
+const pw = require("playwright");
+const engine = process.env.TEST_ENGINE || "chromium";
+const root = process.env.TEST_URL || "http://127.0.0.1:5010";
+let browser;
+before(async () => {
+  browser = await pw[engine].launch(
+    engine === "chromium"
+      ? {
+          channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+          args: ["--mute-audio", "--use-fake-device-for-media-stream"],
+        }
+      : {},
+  );
+});
+after(async () => browser?.close());
+async function pageFor(t, width = 1340) {
+  const p = await browser.newPage({
+    viewport: { width, height: 870 },
+    locale: "ko-KR",
+  });
+  const errors = [];
+  p.setDefaultTimeout(8500);
+  p.on("dialog", (d) => d.accept());
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("request", (r) => {
+    if (
+      !r.url().startsWith("blob:") &&
+      new URL(r.url()).origin !== new URL(root).origin
+    )
+      errors.push("network");
+  });
+  t.after(async () => {
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+  await p.goto(root + "/studio");
+  await p.waitForFunction(() => document.title.includes("파란 새벽"));
+  return p;
+}
+async function download(p, format) {
+  if (format) await p.click("#export");
+  const wait = p.waitForEvent("download", { timeout: 45000 });
+  if (format)
+    await p.locator("#body").getByText(format, { exact: true }).click();
+  else await p.click("#save");
+  const d = await wait;
+  return readFile(await d.path());
+}
+const project = async (p) => JSON.parse(await download(p));
+const choose = async (p, title) => {
+  await p.click("#new");
+  await p.locator("#body").getByText(title, { exact: true }).click();
+  await p.waitForSelector("#modal", { state: "hidden" });
+};
+const edit = async (p, action, fn) => {
+  const pending = p.waitForResponse((r) => r.url().endsWith("/edit/" + action));
+  await fn();
+  const response = await pending;
+  const result = await response.json();
+  assert.equal(response.status(), 200, JSON.stringify(result.error));
+  await p.waitForFunction(
+    ({ title, n }) =>
+      document.querySelector("#title").value === title &&
+      document.querySelector("#stats").innerText.endsWith("· " + n + "음"),
+    { title: result.song.title, n: result.song.notes.length },
+  );
+  return result.song;
+};
+async function value(p, id, val) {
+  await p.fill("#" + id, String(val));
+  await p.press("#" + id, "Tab");
+}
+const manual = async (p, action, bar) => {
+  await p.click("#manual");
+  if (bar) await p.locator("#body input").fill(String(bar));
+  await p.locator("#body").getByText(action).click();
+  await p.waitForSelector("#modal", { state: "hidden" });
+};
+test("Korean lead and handwritten accompaniment survive undo, save and reopen", async (t) => {
+  const p = await pageFor(t);
+  assert.equal(await p.locator("#part option").count(), 32);
+  await choose(p, "빈 악보에서 시작");
+  await edit(p, "validate", () => p.selectOption("#lead", "gayageum"));
+  await edit(p, "validate", () => p.click("#insert"));
+  const lead = await p.inputValue("#pitch");
+  await p.selectOption("#part", "haegeum");
+  await edit(p, "validate", () => p.click("#insert"));
+  await p.waitForFunction(
+    () => document.querySelector("#index").textContent === "1 / 1",
+  );
+  const patch = await edit(p, "validate", () => p.selectOption("#pitch", "71"));
+  const at = patch.bars.findIndex((b) => b.parts.haegeum);
+  assert.ok(at >= 0);
+  assert.equal(patch.bars[at].parts.haegeum[0].pitch, 71);
+  assert.match(await p.textContent("#manual"), /직접/);
+  assert.equal(await p.isVisible("#syllable"), false);
+  await manual(p, "이 마디 쉼", at + 1);
+  assert.equal(await p.textContent("#index"), "0 / 0");
+  await edit(p, "validate", () => p.click("#undo"));
+  await p.waitForFunction(
+    () => document.querySelector("#pitch").value === "71",
+  );
+  const data = await project(p);
+  assert.equal(data.lead, "gayageum");
+  assert.deepEqual(data.bars[at].parts.haegeum, patch.bars[at].parts.haegeum);
+  await choose(p, "해류 지도");
+  await edit(p, "validate", () =>
+    p.setInputFiles("#file", {
+      name: "아리랑.sorieum.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(data)),
+    }),
+  );
+  assert.equal(await p.inputValue("#lead"), "gayageum");
+  assert.equal(await p.inputValue("#pitch"), lead);
+  await p.selectOption("#part", "haegeum");
+  assert.equal(await p.inputValue("#pitch"), "71");
+  await manual(p, "자동 편곡으로 복원", at + 1);
+  assert.ok(!(await project(p)).bars[at].parts.haegeum);
+});
+test("the arranger can be muted, pinned or restored for one instrument and bar", async (t) => {
+  const p = await pageFor(t);
+  await p.selectOption("#part", "piano");
+  const notes = await p.textContent("#index");
+  const bar = Number.parseInt(await p.textContent("#manual"));
+  await manual(p, "현재 음표 고정", bar);
+  assert.ok((await project(p)).bars[bar - 1].parts.piano.length > 0);
+  await manual(p, "이 마디 쉼", bar);
+  assert.deepEqual((await project(p)).bars[bar - 1].parts.piano, []);
+  await manual(p, "자동 편곡으로 복원", bar);
+  assert.equal(await p.textContent("#index"), notes);
+  assert.equal((await project(p)).bars[bar - 1].parts.piano, undefined);
+});
+test("compose Korean lyrics, keep phonetic edits and transfer via MIDI", async (t) => {
+  const p = await pageFor(t);
+  await p.fill("#lyrics", "[절]\n하늘을 날아\n[후렴]\n우리의 노래+");
+  const song = await edit(p, "compose", () => p.click("#compose"));
+  assert.equal(song.notes.length, 11);
+  assert.equal(song.lead, "singer");
+  assert.equal(song.notes.at(-1).lyric, "+");
+  await edit(p, "validate", () => value(p, "phonetic", "아"));
+  const title = "우리들의 푸른 노래를 하늘 멀리 보내자"
+    .replaceAll(" ", "")
+    .repeat(2);
+  await value(p, "title", title);
+  const data = await project(p);
+  assert.equal(data.title, title);
+  assert.equal(data.notes[0].phonetic, "아");
+  assert.match((await download(p, "OpenUtau")).toString(), /ustx_version/);
+  assert.match((await download(p, "관현악 총보")).toString(), /score-partwise/);
+  assert.match((await download(p, "가사 자막")).toString(), /하늘을/);
+  const midi = await download(p, "MIDI");
+  await p.setInputFiles("#file", {
+    name: "예제.mid",
+    mimeType: "audio/midi",
+    buffer: midi,
+  });
+  await p.waitForSelector("#body select");
+  assert.match(await p.locator("#body option").first().textContent(), /주선율/);
+  await p.getByText("가져오기", { exact: true }).click();
+  await p.waitForSelector("#modal", { state: "hidden" });
+  const imported = await project(p);
+  const shape = ({ at, length, pitch, lyric, velocity }) => [
+    at,
+    length,
+    pitch,
+    lyric,
+    velocity,
+  ];
+  assert.deepEqual(imported.notes.map(shape), song.notes.map(shape));
+});
+test("hum files give the studio only note data, including the pitch contour", async (t) => {
+  const p = await pageFor(t);
+  const data = {
+    version: "sorieum-hum-1",
+    title: "저녁",
+    instrument: "daegeum",
+    duration: 1550,
+    bpm: 90,
+    notes: [
+      { pitch: 52, start: 120, duration: 480, curve: [-20, 0, 18, 1] },
+      { pitch: 57, start: 730, duration: 640 },
+    ],
+    audio: "private-recording",
+  };
+  const input = {
+    name: "저녁.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(data)),
+  };
+  const sent = [];
+  p.on("request", (r) => {
+    if (r.postData()) sent.push(r.postData());
+  });
+  const result = await edit(p, "hum", () => p.setInputFiles("#file", input));
+  assert.equal(result.lead, "daegeum");
+  assert.equal(result.notes.length, 2);
+  assert.deepEqual(result.notes[0].curve, [-16, 0, 14, 1]);
+  assert.ok(!sent.join("").includes("private-recording"));
+  await p.click("#export");
+  assert.match(await p.textContent("#body"), /국립국악원/);
+  await p.press("#close", "Escape");
+  await p.reload();
+  await p.waitForFunction(() => document.title.includes("저녁"));
+  assert.equal(await p.inputValue("#lead"), "daegeum");
+  if (process.env.TEST_STUDIO_ASSETS === "1") {
+    await p.click("#render");
+    await p.waitForSelector("#master[aria-pressed=true]", { timeout: 30000 });
+    const audio = await download(p, "FLAC");
+    assert.equal(audio.toString("ascii", 0, 4), "fLaC");
+    assert.ok(audio.includes(Buffer.from("국립국악원")));
+  }
+});
+for (const width of [340, 760, 1200]) {
+  test(
+    "studio fits " + width + "px including the instrument menu and mixer",
+    async (t) => {
+      const p = await pageFor(t, width);
+      const fits = () =>
+        p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      assert.ok(await fits());
+      await p.selectOption("#part", "violin-pizz");
+      assert.ok(await fits());
+      await p.click("[data-tab=mix]");
+      assert.ok(await fits());
+      await p.click("#guide");
+      assert.ok(await fits());
+    },
+  );
+}
+test("fit lyrics on a hummed tune, preserve the original instrument and undo in one step", async (t) => {
+  const p = await pageFor(t);
+  const s = {
+    version: "sorieum-hum-1",
+    title: "새벽별",
+    instrument: "gayageum",
+    duration: 2300,
+    bpm: 100,
+    notes: [57, 60, 62, 67, 64].map((pitch, i) => ({
+      pitch,
+      start: 100 + i * 425,
+      duration: 385,
+      curve: [0, 11, 0],
+    })),
+  };
+  const original = await edit(p, "hum", () =>
+    p.setInputFiles("#file", {
+      name: "한 소절.hum.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(s)),
+    }),
+  );
+  await p.fill("#lyrics", "별이 떠");
+  await p.click("#apply");
+  assert.match(await p.textContent("#heading"), /이 선율로 노래하기/);
+  const result = await edit(p, "sing", () =>
+    p.getByText("산조가야금과 함께 부르기", { exact: true }).click(),
+  );
+  await p.waitForSelector("#modal", { state: "hidden" });
+  assert.equal(await p.inputValue("#lead"), "singer");
+  assert.equal(result.notes.filter((n) => n.lyric === "+").length, 2);
+  assert.equal(
+    result.notes
+      .filter((n) => n.lyric !== "+")
+      .map((n) => n.lyric)
+      .join(""),
+    "별이떠",
+  );
+  assert.ok(result.bars.some((b) => b.parts.gayageum?.length));
+  const shape = (n) => [n.at, n.pitch, n.length, n.curve];
+  assert.deepEqual(result.notes.map(shape), original.notes.map(shape));
+  if (process.env.TEST_STUDIO_ASSETS === "1") {
+    await p.click("#render");
+    await p.waitForSelector("#master[aria-pressed=true]", { timeout: 45000 });
+    const mp3 = await download(p, "MP3");
+    assert.ok(mp3.includes(Buffer.from("CHiAKi", "utf16le")));
+    assert.ok(mp3.includes(Buffer.from("산조가야금", "utf16le")));
+  }
+  await edit(p, "validate", () => p.click("#undo"));
+  await p.waitForFunction(
+    () => document.querySelector("#lead").value === "gayageum",
+  );
+  assert.equal(await p.inputValue("#lyrics"), "별이 떠");
+});

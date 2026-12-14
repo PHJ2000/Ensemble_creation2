@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f8f3" />
+    <title>소리이음 · 허밍 연주</title>
+    <link rel="icon" href="/web/ieum.svg" />
+    <link rel="stylesheet" href="/web/hum.css" />
+    <script defer src="/web/audio.js"></script>
+    <script type="module" src="/web/hum.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="frame mast">
+        <div class="brand">
+          <img src="/web/ieum.svg" width="37" height="37" alt="" />소리이음
+        </div>
+        <nav aria-label="작업 공간">
+          <strong aria-current="page">허밍 연주</strong>
+          <a href="/studio" target="_blank" rel="noopener">작곡 스튜디오</a>
+          <a href="/record" target="_blank" rel="noopener">녹음실</a>
+        </nav>
+        <div class="row headerActions">
+          <span class="private">내 기기에서만 처리</span>
+          <button id="open" class="quiet" data-icon="folder">열기</button>
+          <button
+            id="help"
+            class="square quiet"
+            data-icon="help"
+            title="도움말과 단축키"
+          ></button>
+        </div>
+      </div>
+    </header>
+    <input
+      id="file"
+      type="file"
+      accept="audio/*,.m4a,.flac,.ogg,.wav,.mp3,.webm,.json"
+      hidden
+    />
+    <main class="frame">
+      <div id="home">
+        <section class="hero" aria-labelledby="welcome">
+          <div>
+            <span class="eyebrow">소리이음 <i></i> 허밍 연주</span>
+            <h1 id="welcome">흥얼거린 가락을<br />국악기로 들어보세요</h1>
+            <p>
+              한 소절만 불러 보세요. 가야금, 해금, 대금 등<br class="slim" />
+              아홉 가지 악기 중에서 고를 수 있어요.
+            </p>
+            <div class="row heroButtons">
+              <button class="green" id="mic" data-icon="mic">허밍 녹음</button>
+              <button id="upload" data-icon="folder">파일 불러오기</button>
+            </div>
+            <span class="limit">최대 30초 · 반주 없이 한 목소리로</span>
+          </div>
+        </section>
+        <section class="examples" aria-labelledby="exampleHeading">
+          <div class="sectionTitle">
+            <h2 id="exampleHeading">예시로 들어보기</h2>
+            <span>합성 허밍에서 직접 선율을 찾아요</span>
+          </div>
+          <div class="tracks">
+            <button data-tune="wind">
+              <i class="cover wind"></i
+              ><span><b>바람길</b><small>산조가야금 · 굿거리풍</small></span
+              ><i data-icon="play"></i>
+            </button>
+            <button data-tune="ripple">
+              <i class="cover ripple"></i
+              ><span><b>잔물결</b><small>해금 · 자유로운 독주</small></span
+              ><i data-icon="play"></i>
+            </button>
+            <button data-tune="spring">
+              <i class="cover spring"></i
+              ><span><b>봄마중</b><small>산조대금 · 세마치풍</small></span
+              ><i data-icon="play"></i>
+            </button>
+          </div>
+        </section>
+        <div class="homeNote">
+          <span data-icon="info">음성 파일을 이곳에 끌어다 놓아도 돼요.</span
+          ><button class="link" id="learn">녹음 요령과 사용법</button>
+        </div>
+      </div>
+      <div id="work" hidden>
+        <h1 class="sr" id="editorTitle">허밍 연주 편집</h1>
+        <div class="workTitle">
+          <div class="row">
+            <button
+              class="square"
+              id="back"
+              title="새 허밍으로 돌아가기"
+              data-icon="prev"
+            ></button>
+            <input
+              id="title"
+              aria-label="곡 제목"
+              maxlength="64"
+              spellcheck="false"
+            />
+            <span id="dirty" aria-label="저장하지 않은 변경" hidden></span>
+          </div>
+          <div class="row fileActions">
+            <button id="again" data-icon="mic">다시 녹음</button>
+            <button id="save" data-icon="save">저장</button>
+            <button id="export" class="green" data-icon="export">
+              내보내기
+            </button>
+          </div>
+        </div>
+        <div class="workspace">
+          <div class="left">
+            <section class="panel editor" aria-label="선율 편집">
+              <div class="transport">
+                <div class="row">
+                  <button
+                    class="quiet square"
+                    id="restart"
+                    data-icon="start"
+                    title="처음으로 (Home)"
+                  ></button>
+                  <button
+                    class="green round square"
+                    id="play"
+                    data-icon="play"
+                    title="재생 (Space)"
+                  ></button>
+                  <button
+                    class="quiet square"
+                    id="repeat"
+                    data-icon="loop"
+                    aria-pressed="false"
+                    title="반복 재생"
+                  ></button>
+                  <span class="time"
+                    ><output id="clock">0:00.0</output> / <span id="end"></span
+                  ></span>
+                </div>
+                <div class="switch" role="group" aria-label="비교 듣기">
+                  <button data-listen="hum">허밍</button>
+                  <button data-listen="music" aria-pressed="true">
+                    국악기
+                  </button>
+                  <button data-listen="both">함께</button>
+                </div>
+              </div>
+              <div class="toolbar">
+                <div class="row">
+                  <h2>선율</h2>
+                  <span id="count"></span
+                  ><span id="status" role="status"></span>
+                </div>
+                <div class="row">
+                  <button
+                    class="square quiet"
+                    id="undo"
+                    data-icon="undo"
+                    title="실행 취소 (Ctrl+Z)"
+                  ></button>
+                  <button
+                    class="square quiet"
+                    id="redo"
+                    data-icon="redo"
+                    title="다시 실행 (Ctrl+Shift+Z)"
+                  ></button>
+                  <i></i>
+                  <button
+                    class="square quiet"
+                    id="shrink"
+                    data-icon="minus"
+                    title="축소"
+                  ></button>
+                  <button
+                    class="square quiet"
+                    id="zoom"
+                    data-icon="plus"
+                    title="확대"
+                  ></button>
+                  <button
+                    class="square quiet"
+                    id="fit"
+                    data-icon="bounds"
+                    title="전체 보기"
+                  ></button>
+                </div>
+              </div>
+              <div class="sheet">
+                <div id="timeline">
+                  <canvas
+                    id="trace"
+                    height="300"
+                    width="840"
+                    role="img"
+                    aria-label="허밍 파형과 음표"
+                  ></canvas>
+                  <div id="cursor"></div>
+                </div>
+              </div>
+              <div class="scrub">
+                <input
+                  id="seek"
+                  type="range"
+                  aria-label="재생 위치"
+                  step="1"
+                  min="0"
+                  max="30000"
+                  value="0"
+                />
+              </div>
+              <div id="loops" hidden>
+                <label
+                  >반복 시작
+                  <input
+                    id="loopA"
+                    type="number"
+                    min="0"
+                    max="30"
+                    step=".01"
+                  />초</label
+                >
+                <label
+                  >끝
+                  <input
+                    id="loopB"
+                    type="number"
+                    min=".04"
+                    max="32"
+                    step=".01"
+                  />초</label
+                >
+                <button class="quiet" id="noteLoop">선택한 음</button
+                ><button class="quiet" id="allLoop">전체</button>
+              </div>
+              <div class="noteBar">
+                <div class="row">
+                  <button
+                    class="quiet square"
+                    id="prev"
+                    data-icon="prev"
+                    title="이전 음 (←)"
+                  ></button>
+                  <b id="which"></b
+                  ><button
+                    class="quiet square"
+                    id="next"
+                    data-icon="next"
+                    title="다음 음 (→)"
+                  ></button>
+                  <button id="hear" class="quiet" data-icon="speaker">
+                    한 음 듣기
+                  </button>
+                </div>
+                <div class="row">
+                  <button class="quiet" id="insert">추가</button
+                  ><button class="quiet" id="split">나누기</button
+                  ><button class="quiet" id="join">잇기</button
+                  ><button
+                    id="remove"
+                    data-icon="trash"
+                    class="quiet square"
+                    title="음표 삭제 (Delete)"
+                  ></button>
+                </div>
+              </div>
+              <div class="fields">
+                <label>음높이<select id="pitch"></select></label>
+                <label
+                  >시작 (초)<input type="number" step=".01" min="0" id="onset"
+                /></label>
+                <label
+                  >길이 (초)<input
+                    type="number"
+                    step=".01"
+                    min=".04"
+                    id="length"
+                /></label>
+                <label
+                  >세기<input type="number" min="1" max="127" id="velocity"
+                /></label>
+                <label
+                  >주법<select id="style">
+                    <option value="auto">허밍 따라</option>
+                    <option value="plain">곧게</option>
+                    <option value="bend">떨기</option>
+                    <option value="slide">밀어 올리기</option>
+                  </select></label
+                >
+              </div>
+              <div class="helper">
+                <span id="tip"
+                  >음표를 끌어 높이와 위치를 바꾸고, 오른쪽 끝을 끌어 길이를
+                  조절하세요.</span
+                ><button
+                  id="tighten"
+                  class="link"
+                  hidden
+                  title="첫 음 앞과 마지막 음 뒤의 여백만 정리해요. 허밍과 악기가 함께 바뀌며 실행 취소로 복원할 수 있어요."
+                >
+                  앞뒤 여백 정리
+                </button>
+              </div>
+            </section>
+            <section class="panel fold">
+              <div class="row mixHeader">
+                <h2>소리 조절</h2>
+                <button id="resetMix" class="link">기본 음량</button>
+              </div>
+              <div id="mixer"></div>
+            </section>
+          </div>
+          <aside class="panel settings" aria-label="연주 설정">
+            <div class="row">
+              <h2>연주 악기</h2>
+              <span id="octave"></span>
+            </div>
+            <div
+              class="instruments"
+              role="group"
+              aria-label="주선율 악기"
+              id="instruments"
+            ></div>
+            <label class="block"
+              >음역<select id="register">
+                <option value="auto">악기에 맞게</option>
+                <option value="same">허밍 높이 그대로</option>
+                <option value="up">한 옥타브 위</option>
+                <option value="down">한 옥타브 아래</option>
+              </select></label
+            >
+            <hr />
+            <div class="row"><h2>함께 연주</h2></div>
+            <div class="switch ensemble" role="group" aria-label="편성">
+              <button data-group="solo">독주</button
+              ><button data-group="pair">두 악기</button
+              ><button data-group="group">소합주</button>
+            </div>
+            <p id="lineup" class="hint"></p>
+            <label class="block"
+              >장단<select id="rhythm">
+                <option value="none">없이 연주</option>
+                <option value="free">허밍 호흡 따라</option>
+                <option value="semachi">세마치풍 · 3박</option>
+                <option value="gutgeori">굿거리풍 · 4박</option>
+                <option value="jajinmori">자진모리풍 · 4박</option>
+              </select></label
+            >
+            <div class="block beatRow">
+              <label for="bpm">빠르기</label
+              ><span class="row"
+                ><button id="tap" title="박에 맞춰 네 번 이상 눌러 주세요">
+                  탭</button
+                ><input type="number" id="bpm" min="45" max="204" /> BPM</span
+              >
+            </div>
+            <label class="monitor" id="followOption" hidden
+              ><input id="follow" type="checkbox" />허밍 속도에 장단
+              맞추기</label
+            >
+            <hr />
+            <label class="slider"
+              >허밍 표현<input
+                id="expression"
+                type="range"
+                min="0"
+                max="100" /><output for="expression"></output
+            ></label>
+            <label class="slider"
+              >공간 울림<input
+                id="space"
+                type="range"
+                min="0"
+                max="100" /><output for="space"></output
+            ></label>
+            <details id="precision">
+              <summary>박자와 음표 감도</summary>
+              <label class="slider"
+                >박자 보정<input
+                  id="snap"
+                  type="range"
+                  min="0"
+                  max="100" /><output for="snap"></output
+              ></label>
+              <label class="block"
+                >첫 박 이동 (ms)<input
+                  id="beat"
+                  type="number"
+                  min="-2000"
+                  max="2000"
+                  step="10"
+              /></label>
+              <p class="hint">
+                빠르기는 반주와 박자 보정에 쓰여요. 보정 값을 올리면 악기 연주만
+                박에 가까워져요.
+              </p>
+              <div id="detection">
+                <label class="slider"
+                  >음표 감도<input
+                    id="detail"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="50"
+                  /><output for="detail">50</output></label
+                >
+                <button id="retry" data-icon="wave">허밍 다시 분석</button>
+              </div>
+            </details>
+            <button id="toStudio" data-icon="piano">선율로 작곡하기</button>
+            <p class="hint">
+              선율과 주선율 악기를 16분음표 단위로 옮겨요. 장단과 목소리는
+              여기에 남아요.
+            </p>
+          </aside>
+        </div>
+      </div>
+      <div id="notice" role="alert" hidden></div>
+      <div id="busy" hidden><span role="status">선율을 찾고 있어요</span></div>
+    </main>
+    <footer class="frame">
+      <span
+        >음원
+        <a
+          href="https://www.gugak.go.kr/digitaleum/front/monotone/list.do?instrCd=19913"
+          target="_blank"
+          rel="noopener"
+          >국립국악원 국악기 디지털 음원</a
+        >
+        ·
+        <a
+          href="https://www.kogl.or.kr/info/licenseType1.do"
+          target="_blank"
+          rel="noopener"
+          >공공누리 제1유형</a
+        >
+        · 발췌 및 가공</span
+      >
+      <button id="credits" class="link">악기별 출처</button>
+    </footer>
+    <dialog id="record" aria-labelledby="recordTitle">
+      <div class="dialogTitle">
+        <h2 id="recordTitle">허밍 녹음</h2>
+        <button
+          class="square quiet"
+          data-close
+          data-icon="close"
+          title="녹음 취소"
+        ></button>
+      </div>
+      <label id="deviceRow"
+        >마이크<select id="device">
+          <option value="">기본 마이크</option>
+        </select></label
+      >
+      <label id="liveRow">연주 악기<select id="liveInstrument"></select></label>
+      <label class="monitor"
+        ><input type="checkbox" id="monitor" />이어폰으로 실시간 연주
+        듣기</label
+      >
+      <p id="monitorInfo">스피커에서는 소리가 다시 녹음될 수 있어요.</p>
+      <div id="micDisplay">
+        <div class="row">
+          <span id="micState" role="status">마이크 확인 중</span
+          ><b id="timer">0:00.0</b>
+        </div>
+        <canvas
+          width="900"
+          height="180"
+          id="inputGraph"
+          aria-label="마이크 소리 크기"
+        ></canvas>
+        <div class="row">
+          <span id="liveNote">—</span><span>최대 30초</span>
+        </div>
+      </div>
+      <p id="micTip">
+        가볍게 ‘음’ 하고 소리를 내 보세요. 파형이 보이면 녹음을 시작하세요.
+      </p>
+      <div class="row actions">
+        <button data-close>취소</button
+        ><button id="start" class="green" data-icon="mic" disabled>
+          녹음 시작
+        </button>
+      </div>
+    </dialog>
+    <dialog id="unheard" aria-labelledby="unheardTitle">
+      <div class="dialogTitle">
+        <h2 id="unheardTitle">허밍을 다시 확인해 주세요</h2>
+        <button
+          class="square quiet"
+          data-close
+          data-icon="close"
+          title="닫기"
+        ></button>
+      </div>
+      <p id="explain"></p>
+      <p>이 창을 닫기 전에 원음을 듣거나 저장할 수 있어요.</p>
+      <audio id="unheardAudio" controls preload="metadata"></audio>
+      <div class="row actions">
+        <button id="saveRaw" data-icon="export">원음 저장</button
+        ><button class="green" id="retake" data-icon="mic">다시 녹음</button>
+      </div>
+    </dialog>
+    <dialog id="clip" aria-labelledby="clipTitle">
+      <div class="dialogTitle">
+        <h2 id="clipTitle">사용할 구간</h2>
+        <button
+          class="square quiet"
+          data-close
+          data-icon="close"
+          title="닫기"
+        ></button>
+      </div>
+      <p>선율을 찾을 구간을 최대 30초까지 골라 주세요.</p>
+      <canvas
+        id="trimGraph"
+        width="1080"
+        height="150"
+        aria-label="파일 파형"
+      ></canvas>
+      <div class="row trimFields">
+        <label
+          >시작 (초)<input id="from" min="0" step=".01" type="number" /></label
+        ><label
+          >길이 (초)<input
+            id="duration"
+            type="number"
+            min=".3"
+            max="30"
+            step=".01"
+            value="30"
+        /></label>
+      </div>
+      <label class="trimBar"
+        >시작점<input id="trim" type="range" min="0" step=".01"
+      /></label>
+      <div class="row actions">
+        <button id="checkClip" data-icon="play">구간 듣기</button
+        ><button class="green" id="import">구간 사용</button>
+      </div>
+    </dialog>
+    <dialog id="deliver" aria-labelledby="deliverTitle">
+      <div class="dialogTitle">
+        <h2 id="deliverTitle">내보내기</h2>
+        <button
+          class="quiet square"
+          data-close
+          data-icon="close"
+          title="닫기"
+        ></button>
+      </div>
+      <label
+        >저장 형식<select id="format">
+          <option value="wav">WAV · 24비트 스테레오</option>
+          <option value="mp3">MP3 · 듣기용</option>
+          <option value="flac">FLAC · 무손실</option>
+          <option value="mid">MIDI · 악기별 음표와 음정 변화</option>
+          <option value="pack">ZIP · 믹스와 개별 트랙, MIDI, 프로젝트</option>
+          <option value="project">프로젝트 · 다시 편집하기</option>
+          <option value="original">원음 WAV · 허밍만</option>
+        </select></label
+      >
+      <label id="include"
+        ><input type="checkbox" id="voice" />내 허밍 녹음도 포함</label
+      >
+      <p class="hint" id="description"></p>
+      <details id="publish">
+        <summary>출처 표시 문구</summary>
+        <p id="by"></p>
+        <button id="copy">출처 문구 복사</button>
+      </details>
+      <div class="row actions">
+        <button data-close>취소</button
+        ><button class="green" id="download" data-icon="export">
+          파일 저장
+        </button>
+      </div>
+    </dialog>
+    <dialog id="about" aria-labelledby="heading">
+      <div class="dialogTitle">
+        <h2 id="heading">소리이음 사용법</h2>
+        <button
+          class="quiet square"
+          data-close
+          data-icon="close"
+          title="닫기"
+        ></button>
+      </div>
+      <div id="instructions">
+        <h3>한 소절 흥얼거리기</h3>
+        <p>
+          조용한 곳에서 반주 없이 ‘음’ 또는 ‘라’로 불러 보세요. 한 음이 두 번
+          이어지면 사이에 살짝 끊어 주세요. 여러 사람의 노래나 합주에서 한
+          악기만 뽑기는 어려워요.
+        </p>
+        <h3>듣고 다듬기</h3>
+        <p>
+          녹음을 끝내거나 파일을 열면 자동으로 연주해요. 재생하면서 허밍과
+          연주를 바꿔 들어 보세요. 음이 잘게 나뉘면 음표 감도를 낮춰 다시
+          분석하세요. 시간 눈금을 누르면 재생 위치가 옮겨져요.
+        </p>
+        <p>
+          장단은 민요 세마치와 굿거리, 자진모리의 박자 구조를 응용한 창작
+          반주예요. 빠르기가 어색하면 탭을 큰 박에 맞춰 여러 번 누르세요.
+          세마치풍·굿거리풍·자진모리풍에서 ‘허밍 속도에 장단 맞추기’를 켜면 큰
+          박이 조금씩 빨라지거나 느려져도 따라가요.
+        </p>
+        <h3>편집과 저장</h3>
+        <p>
+          음표를 선택한 뒤 방향키로 이동하거나 높이를 조절하고, 스페이스 바로
+          재생해요. Ctrl+Z는 실행 취소, Ctrl+S는 프로젝트 저장이에요. 프로젝트에
+          녹음을 포함해야 열었을 때 원음과 비교할 수 있어요. 앞뒤 여백 정리는
+          원음과 음표를 함께 줄여요. 실행 취소로 되돌릴 수 있어요.
+        </p>
+        <p>
+          녹음과 편집은 이 기기에서만 처리해요. 다른 곳에 연주를 공개할 때는
+          내보내기 창의 음원 출처도 함께 적어 주세요.
+        </p>
+      </div>
+      <div id="references" hidden></div>
+      <div class="row actions">
+        <button class="green" data-close>닫기</button>
+      </div>
+    </dialog>
+  </body>
+</html>

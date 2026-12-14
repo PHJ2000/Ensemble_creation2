@@ -6,10 +6,14 @@ altgraph==0.17.5
     #   pyinstaller
 blinker==1.9.0
     # via flask
+cffi==2.1.1
+    # via soundfile
 click==8.5.1
     # via flask
 flask==3.1.3
     # via -r requirements.in
+flatbuffers==26.12.11
+    # via onnxruntime
 itsdangerous==2.2.0
     # via flask
 jinja2==3.1.6
@@ -24,22 +28,44 @@ markupsafe==3.0.4
 mido==1.3.3
     # via -r requirements.in
 numpy==2.5.5
+    # via
+    #   -r requirements.in
+    #   onnxruntime
+    #   scipy
+    #   soundfile
+    #   soxr
+onnxruntime==1.32.0
     # via -r requirements.in
 packaging==26.4
     # via
     #   mido
+    #   onnxruntime
     #   pyinstaller
     #   pyinstaller-hooks-contrib
 pefile==2024.8.26 ; sys_platform == 'win32'
     # via pyinstaller
+protobuf==7.37.0
+    # via onnxruntime
+pycparser==3.12 ; implementation_name != 'PyPy'
+    # via cffi
 pyinstaller==6.22.3
     # via -r requirements-build.in
 pyinstaller-hooks-contrib==2026.11
     # via pyinstaller
 pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
     # via pyinstaller
+ruamel-yaml==0.19.1
+    # via -r requirements.in
+scipy==1.18.1
+    # via -r requirements.in
 setuptools==84.2.1
     # via pyinstaller
+soundfile==0.14.0
+    # via -r requirements.in
+soxr==1.2.0
+    # via -r requirements.in
+typing-extensions==4.16.0
+    # via soundfile
 waitress==3.0.2
     # via -r requirements.in
 werkzeug==3.1.9

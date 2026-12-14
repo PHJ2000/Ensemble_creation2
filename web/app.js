@@ -659,6 +659,7 @@
       : "";
     $("clipped").hidden = !clipped;
     $("editor").hidden = idle;
+    $("toStudio").hidden = idle || project.mode !== "melody";
     $("mixer").inert = idle;
     for (const id of [
       "clear",
@@ -693,6 +694,33 @@
     transport();
     state();
   }
+  $("toStudio").onclick = () => {
+    if (project?.mode !== "melody") return;
+    stop();
+    const { notes, bpm, tonic, scale, mode } = project;
+    const data = {
+      notes,
+      bpm: clamp(bpm, 52, 192),
+      tonic,
+      scale,
+      mode,
+      title: textTitle().slice(0, 75),
+    };
+    try {
+      // A new same-origin tab receives a private sessionStorage copy. Remove
+      // the hand-off here immediately. Audio data never leaves the recorder.
+      sessionStorage.setItem("sori-take", JSON.stringify(data));
+      const tab = window.open("/studio#take", "_blank");
+      if (tab) tab.opener = null;
+      else message("failed");
+    } catch {
+      message("failed");
+    } finally {
+      try {
+        sessionStorage.removeItem("sori-take");
+      } catch {}
+    }
+  };
   function localize(locale) {
     lang = locale;
     t = Sori.words[locale];

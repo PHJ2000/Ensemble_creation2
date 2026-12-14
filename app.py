@@ -22,18 +22,43 @@ from g_midi import (
     practice_wav,
     render,
 )
+from gugak.service import api as hum_api
 from process_audio import AudioError, analyze, read_audio, reduce_noise, write_audio
+from studio.service import api as studio_api
 
 BASE = Path(__file__).resolve().parent / "web"
-FILES = {"desk.css", "app.js", "audio.js", "words.js", "mark.svg"}
+FILES = {
+    "hum-live.js",
+    "hum-mic.js",
+    "hum-capture.js",
+    "hum-roll.js",
+    "hum-player.js",
+    "hum.js",
+    "hum.css",
+    "ridge.svg",
+    "ieum.svg",
+    "parts.js",
+    "ui.js",
+    "studio.css",
+    "studio.js",
+    "player.js",
+    "roll.js",
+    "desk.css",
+    "app.js",
+    "audio.js",
+    "words.js",
+    "mark.svg",
+}
 LANGS = ("", "zh_", "ja_", "en_")
 PAGES = ("tutorial", "instrument", "compose_start", "compose_finish", "error")
-ROUTES = ["/", "/jpn", "/ko_main", "/zh_main", "/ja_main", "/en_main"] + [
+ROUTES = ["/record", "/jpn", "/ko_main", "/zh_main", "/ja_main", "/en_main"] + [
     f"/{lang}{page}" for lang in LANGS for page in PAGES
 ]
 MAX_BODY = 2 * 1024 * 1024
 JOBS = threading.BoundedSemaphore(2)
 app = Flask(__name__, static_folder=None)
+app.register_blueprint(studio_api)
+app.register_blueprint(hum_api)
 app.config.update(
     MAX_CONTENT_LENGTH=MAX_BODY, TRUSTED_HOSTS=["127.0.0.1", "localhost", "[::1]"]
 )
@@ -73,6 +98,17 @@ for url in ROUTES:
     app.add_url_rule(url, view_func=desk)
 
 
+@app.get("/")
+@app.get("/hum")
+def humming():
+    return send_from_directory(BASE, "hum.html")
+
+
+@app.get("/studio")
+def composer():
+    return send_from_directory(BASE, "studio.html")
+
+
 @app.get("/web/<name>")
 def asset(name):
     if name not in FILES:
@@ -82,7 +118,10 @@ def asset(name):
 
 @app.get("/healthz")
 def health():
-    ok = all((BASE / name).is_file() for name in FILES | {"index.html"})
+    ok = all(
+        (BASE / name).is_file()
+        for name in FILES | {"index.html", "studio.html", "hum.html"}
+    )
     return {"ok": ok}, 200 if ok else 503
 
 
@@ -200,7 +239,7 @@ def produce(kind):
         JOBS.release()
 
 
-def run(port=5010, open_browser=False):
+def run(port=5010, open_browser=False, studio=False, record=False):
     from waitress import create_server
 
     server = create_server(
@@ -211,11 +250,18 @@ def run(port=5010, open_browser=False):
         max_request_body_size=MAX_BODY + 4096,
         inbuf_overflow=MAX_BODY + 8192,
         outbuf_overflow=32 * 1024 * 1024,
-        connection_limit=32,
-        channel_timeout=45,
+        # Each editor or popup can reserve a separate pool of idle browser
+        # connections. Reclaim idle slots without timing out active exports.
+        connection_limit=96,
+        cleanup_interval=4,
+        channel_timeout=15,
     )
 
     url = f"http://127.0.0.1:{server.effective_port}/"
+    if studio:
+        url += "studio"
+    elif record:
+        url += "record"
     print(f"소리이음   {url}", flush=True)
     if open_browser:
         import webbrowser
