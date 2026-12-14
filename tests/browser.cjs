@@ -155,11 +155,18 @@ test("fake microphone cancellation and finish both release the stream", async (t
     const open = navigator.mediaDevices.getUserMedia.bind(
       navigator.mediaDevices,
     );
-    navigator.mediaDevices.getUserMedia = async (options) =>
-      (window.stream = await open(options));
+    navigator.mediaDevices.getUserMedia = async (options) => (
+      (window.requestedAudio = options.audio),
+      (window.stream = await open(options))
+    );
   });
   await p.click("#mic");
   await p.waitForSelector("#finish");
+  assert.deepEqual(await p.evaluate(() => window.requestedAudio), {
+    echoCancellation: { ideal: false },
+    noiseSuppression: { ideal: false },
+    autoGainControl: { ideal: false },
+  });
   await p.click("#cancel");
   assert.equal(await p.evaluate(() => window.stream.active), false);
   await p.click("#mic");
@@ -262,4 +269,58 @@ test("cancelled practice preview never starts when the old reply arrives", async
     ),
     true,
   );
+});
+
+test("selected audio uses the original samples, stops on navigation and releases the clip", async (t) => {
+  const p = await setup(t, 320);
+  const result = await p.evaluate(async () => {
+    const button = document.querySelector("#excerpt");
+    const player = document.querySelector("#player");
+    const start = Number(document.querySelector("#onset").value);
+    const length = Number(document.querySelector("#duration").value);
+    const make = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    let blob, clip, released;
+    URL.createObjectURL = (b) => {
+      blob = b;
+      return (clip = make(b));
+    };
+    URL.revokeObjectURL = (url) => {
+      released = url;
+      revoke(url);
+    };
+    const before = player.currentTime;
+    button.click();
+    const active = button.getAttribute("aria-pressed");
+    document.querySelector("#next").click();
+    const inactive = button.getAttribute("aria-pressed");
+    const demo = await (await fetch("/api/demo/melody")).blob();
+    const original = await (await Sori.decode(demo)).blob.arrayBuffer();
+    const excerpt = await blob.arrayBuffer();
+    const first = Math.max(0, Math.floor(((start - 40) * Sori.rate) / 1000));
+    const last = Math.ceil(((start + length + 80) * Sori.rate) / 1000);
+    const expected = new Int16Array(original, 44).subarray(first, last);
+    const got = new Int16Array(excerpt, 44);
+    return {
+      active,
+      inactive,
+      released: !!clip && released === clip,
+      same:
+        got.length === expected.length &&
+        got.every((v, i) => v === expected[i]),
+      unchanged:
+        before === player.currentTime &&
+        document.querySelector("#undo").disabled,
+    };
+  });
+  assert.deepEqual(result, {
+    active: "true",
+    inactive: "false",
+    released: true,
+    same: true,
+    unchanged: true,
+  });
+  await p.click("#excerpt");
+  await p.waitForSelector('#excerpt[aria-pressed="false"]');
+  assert.equal(await p.locator("#alert").isVisible(), false);
 });

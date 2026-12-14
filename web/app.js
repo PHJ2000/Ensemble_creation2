@@ -115,6 +115,7 @@
     if (!$("busy").open) $("busy").showModal();
   }
   async function work(code, task) {
+    stopExcerpt();
     if (busy) return;
     const ctl = new AbortController();
     busy = ctl;
@@ -173,7 +174,47 @@
     cancel();
   };
   $("finish").onclick = () => recorder.stop();
+  // Keep the transport and export buffers independent of the short audition.
+  let excerpt = null;
+  function stopExcerpt() {
+    if (!excerpt) return;
+    const clip = excerpt;
+    excerpt = null;
+    clip.onended = clip.onerror = null;
+    clip.pause();
+    URL.revokeObjectURL(clip.src);
+    clip.removeAttribute("src");
+    clip.load();
+    press($("excerpt"), false);
+    $("excerpt").querySelector("svg").replaceWith(icon("play"));
+  }
+  $("excerpt").onclick = () => {
+    if (excerpt) return stopExcerpt();
+    if (!project) return;
+    audio.pause();
+    const n = project.notes[selected];
+    const from = Math.max(0, Math.floor(((n.start - 40) * Sori.rate) / 1000));
+    const until = Math.ceil(((n.start + n.duration + 80) * Sori.rate) / 1000);
+    const chunk = data.samples.subarray(from, until);
+    if (!chunk.length) return message("noPlay");
+    const clip = new Audio();
+    excerpt = clip;
+    clip.src = URL.createObjectURL(Sori.pack(chunk).blob);
+    press($("excerpt"), true);
+    $("excerpt").querySelector("svg").replaceWith(icon("pause"));
+    clip.onended = () => {
+      if (excerpt === clip) stopExcerpt();
+    };
+    const failed = () => {
+      if (excerpt !== clip) return;
+      stopExcerpt();
+      message("noPlay");
+    };
+    clip.onerror = failed;
+    clip.play().catch(failed);
+  };
   function stop() {
+    stopExcerpt();
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
@@ -339,6 +380,7 @@
     paint();
   }
   function use(part, start = true, rewind = false) {
+    stopExcerpt();
     if (!urls[part]) return;
     const old = audio.currentTime;
     if (part !== current) {
@@ -401,6 +443,7 @@
   $("mix").onclick = () => listen(false);
   $("listen").onclick = $("preview").onclick = () => listen();
   $("seek").oninput = () => {
+    stopExcerpt();
     if (project)
       audio.currentTime =
         (Number($("seek").value) * project.duration) / 10000000;
@@ -432,6 +475,7 @@
     });
   }
   function choose(index, focus = false) {
+    stopExcerpt();
     selected = index;
     Array.from($("roll").children).forEach((b, i) => {
       press(b, i === selected);
@@ -736,6 +780,7 @@
   $("mic").onclick = () => {
     if (ask()) {
       audio.pause();
+      stopExcerpt();
       recorder.start();
     }
   };
@@ -864,6 +909,7 @@
   }
 
   function modal(kind) {
+    stopExcerpt();
     $("modalTitle").textContent = t[kind];
     const body = $("body");
     body.replaceChildren();
@@ -919,9 +965,11 @@
     }
   });
   document.addEventListener("visibilitychange", () => {
+    stopExcerpt();
     if (document.hidden && recordState !== "idle") cancel();
   });
   window.addEventListener("pagehide", () => {
+    stopExcerpt();
     cancel();
     audio.pause();
   });

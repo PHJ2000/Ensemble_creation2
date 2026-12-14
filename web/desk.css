@@ -502,8 +502,24 @@ dialog .row h2 {
 #delete {
   color: #af3636;
 }
-.editor .sub {
-  margin: 16px 0 0;
+.auditionNote {
+  margin-top: 16px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.auditionNote .sub {
+  margin: 0;
+  flex: 1 1 210px;
+}
+#excerpt {
+  color: var(--purple);
+  max-width: 100%;
+}
+#excerpt[aria-pressed="true"] {
+  background: var(--lavender);
+  border-color: var(--purple);
 }
 .mix {
   padding: 23px 22px;

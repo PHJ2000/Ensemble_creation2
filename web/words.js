@@ -100,6 +100,12 @@
     pause: ["일시 정지", "Pause", "一時停止", "暂停"],
     seek: ["재생 위치", "Playhead", "再生位置", "播放位置"],
     mix: ["합주", "Mix", "合奏", "合奏"],
+    excerpt: [
+      "선택 구간 원음 듣기",
+      "Hear selected audio",
+      "選択区間の原音を聴く",
+      "试听选段原声",
+    ],
     audition: ["합주 듣기", "Play mix", "合奏を聴く", "试听合奏"],
     dirty: ["미리듣기 전", "Awaiting preview", "プレビュー前", "待试听"],
     ready: ["합주 준비됨", "Mix ready", "合奏の準備完了", "合奏就绪"],

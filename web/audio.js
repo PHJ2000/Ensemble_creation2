@@ -100,7 +100,13 @@
       this.update("permission");
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
+          // Voice filters can erase a sustained fundamental or a quiet attack.
+          // These are preferences so devices without a control still work.
+          audio: {
+            echoCancellation: { ideal: false },
+            noiseSuppression: { ideal: false },
+            autoGainControl: { ideal: false },
+          },
           video: false,
         });
         if (id !== this.epoch) {
