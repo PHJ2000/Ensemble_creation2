@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -256,16 +257,114 @@ def arrange(project: Project):
     return tracks
 
 
-def midi(project, tracks):
+@dataclass(frozen=True)
+class Practice:
+    beats: int = 4
+    click: bool = False
+
+    @classmethod
+    def parse(cls, raw):
+        if not isinstance(raw, dict) or set(raw) - {"beats", "click"}:
+            raise AudioError("settings")
+        beats = integer(raw.get("beats", 4), 4, 8)
+        click = raw.get("click", False)
+        if beats not in (4, 8) or type(click) is not bool:
+            raise AudioError("settings")
+        return cls(beats, click)
+
+    def frame(self, beat, bpm):
+        # Round each absolute time. Repeated rounded intervals drift at 137 BPM.
+        return round(beat * 60 * RATE / bpm)
+
+    def timing(self, project):
+        return {
+            "beats": self.beats,
+            "click": self.click,
+            "source_offset_ms": project.notes[0].start,
+            "downbeat_frame": self.frame(self.beats, project.bpm),
+            "downbeat_tick": self.beats * PPQ,
+            "sample_rate": RATE,
+            "ticks_per_beat": PPQ,
+        }
+
+
+def backing_tracks(tracks):
+    parts = {
+        name: notes for name, notes in tracks.items() if name != "source" and notes
+    }
+    if not parts:
+        raise AudioError("noBacking")
+    return parts
+
+
+def practice_wav(project, tracks, frames, options=Practice()):
+    """Render a backing-only take, independent of both recording and source gain."""
+    parts = backing_tracks(tracks)
+    # Never pass the recording to this renderer or normalize against the full mix.
+    backing, _ = render(project, parts, np.zeros(frames, dtype=np.float32))
+    start = round(project.notes[0].start * RATE / 1000)
+    lead = options.frame(options.beats, project.bpm)
+    take = np.zeros((lead + frames - start, 2), dtype=np.float32)
+    take[lead:] = backing[start:]
+    clock = np.arange(round(0.055 * RATE)) / RATE
+    env = np.minimum(1, clock * 600) * np.exp(-103 * clock)
+    beats = options.beats + math.ceil((frames - start) * project.bpm / (60 * RATE))
+    for beat in range(beats):
+        pos = options.frame(beat, project.bpm)
+        if pos >= len(take) or (not options.click and beat >= options.beats):
+            break
+        accent = beat % 4 == 0
+        freq = 1430 if accent else 920
+        gain = 0.44 if beat < options.beats else 0.23
+        guide = (
+            gain * (1 if accent else 0.78) * env * np.sin(2 * math.pi * freq * clock)
+        )
+        length = min(len(guide), len(take) - pos)
+        take[pos : pos + length] += guide[:length, None]
+    take *= min(1.0, 0.95 / float(np.max(np.abs(take))))
+    return write_audio(take)
+
+
+def midi(project, tracks, practice=None):
     file = mido.MidiFile(type=1, ticks_per_beat=PPQ)
     base = file.add_track("Sorieum")
     base.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(project.bpm)))
     base.append(mido.MetaMessage("time_signature", numerator=4, denominator=4))
 
-    def tick(ms):
-        return round(ms * project.bpm * PPQ / 60000)
+    start_ms = project.notes[0].start if practice else 0
+    offset = practice.beats * PPQ if practice else 0
 
-    base.append(mido.MetaMessage("end_of_track", time=tick(project.duration)))
+    def tick(ms):
+        return offset + round((ms - start_ms) * project.bpm * PPQ / 60000)
+
+    end_tick = tick(project.duration)
+    base.append(mido.MetaMessage("end_of_track", time=end_tick))
+    if practice:
+        tracks = backing_tracks(tracks)
+        guide = file.add_track("count-in")
+        previous = 0
+        for at in range(0, end_tick if practice.click else offset, PPQ):
+            # Separate GM woodblocks from the kit and the source percussion.
+            accent = at % (4 * PPQ) == 0
+            note = 76 if accent else 77
+            velocity = (
+                (102 if accent else 78) if at < offset else (65 if accent else 50)
+            )
+            guide.append(
+                mido.Message(
+                    "note_on",
+                    time=at - previous,
+                    channel=9,
+                    note=note,
+                    velocity=velocity,
+                )
+            )
+            length = min(PPQ // 12, end_tick - at)
+            guide.append(
+                mido.Message("note_off", time=length, channel=9, note=note, velocity=0)
+            )
+            previous = at + length
+        guide.append(mido.MetaMessage("end_of_track", time=end_tick - previous))
     for name, part in tracks.items():
         channel, program, pan, _ = VOICES[name]
         if name == "source" and project.mode == "rhythm":
@@ -304,6 +403,7 @@ def midi(project, tracks):
         for at, _, msg in sorted(events, key=lambda e: (e[0], e[1])):
             track.append(msg.copy(time=at - last))
             last = at
+        track.append(mido.MetaMessage("end_of_track", time=max(0, end_tick - last)))
     out = io.BytesIO()
     file.save(file=out)
     return out.getvalue()
@@ -418,21 +518,40 @@ def render(project, tracks, samples, stems=False):
     return output, parts
 
 
-def bundle(project, tracks, output, parts):
+def bundle(project, tracks, output, parts, options=Practice()):
     target = io.BytesIO()
+    hashes = []
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr("mix.wav", write_audio(output))
-        archive.writestr("arrangement.mid", midi(project, tracks))
+
+        def put(name, data):
+            encoded = data.encode("utf-8") if isinstance(data, str) else data
+            # Stable ZIP metadata keeps identical exports byte-for-byte comparable.
+            archive.writestr(zipfile.ZipInfo(name), encoded)
+            hashes.append(f"{hashlib.sha256(encoded).hexdigest()}  {name}\n")
+
+        put("mix.wav", write_audio(output))
+        put("arrangement.mid", midi(project, tracks))
         for name, stem in parts.items():
-            archive.writestr(f"stems/{name}.wav", write_audio(stem))
+            put(f"stems/{name}.wav", write_audio(stem))
+        rehearsal = None
+        if any(notes for name, notes in tracks.items() if name != "source"):
+            try:
+                practice = practice_wav(project, tracks, len(output), options)
+            except AudioError as exc:
+                if str(exc) != "emptyMix":
+                    raise
+            else:
+                put("practice/backing.wav", practice)
+                put("practice/backing.mid", midi(project, tracks, options))
+                rehearsal = options.timing(project)
         csv_data = io.StringIO()
         writer = csv.writer(csv_data)
         writer.writerow(["part", "start_ms", "duration_ms", "midi_note", "velocity"])
         for name, notes in tracks.items():
             for n in notes:
                 writer.writerow([name, n.start, n.duration, n.pitch, n.velocity])
-        archive.writestr("parts.csv", csv_data.getvalue())
-        archive.writestr(
+        put("parts.csv", csv_data.getvalue())
+        put(
             "settings.json",
             json.dumps(
                 {
@@ -445,8 +564,10 @@ def bundle(project, tracks, output, parts):
                     "style": project.style,
                     "snap": project.snap,
                     "strength": project.strength,
+                    "practice": rehearsal,
                 },
                 indent=2,
             ),
         )
+        archive.writestr(zipfile.ZipInfo("SHA256SUMS.txt"), "".join(hashes))
     return target.getvalue()

@@ -196,6 +196,8 @@
   }
   function setProject(input, p, nextTitle, name, isDirty) {
     stop();
+    practiceSettings.beats = 4;
+    practiceSettings.click = false;
     data = input;
     project = p;
     document
@@ -300,7 +302,7 @@
     if (kind === "mix" && preview) return preview;
     const blob = await api(
       "render/" + kind,
-      { audio: data.audio, project },
+      { audio: data.audio, project, practice: practiceSettings },
       signal,
       true,
     );
@@ -737,6 +739,130 @@
       recorder.start();
     }
   };
+  const practiceSettings = { beats: 4, click: false };
+
+  function practicePanel(body) {
+    const panel = make("fieldset", undefined, "rehearsal");
+    panel.append(make("legend", t.practice));
+    const enabled = channels.slice(1).some((name) => project.levels[name] > 0);
+    if (!enabled) {
+      panel.append(make("p", t.noBacking));
+      body.append(panel);
+      return;
+    }
+    const intro = make("p", t.practiceHint);
+    const options = make("div", undefined, "count-options");
+    const count = make("select");
+    count.id = "count-in";
+    label(count, t.countIn);
+    for (const beats of [4, 8])
+      count.add(new Option(t.countIn + " · " + beats, String(beats)));
+    count.value = String(practiceSettings.beats);
+    const keep = make("input");
+    keep.type = "checkbox";
+    keep.id = "keep-click";
+    keep.checked = practiceSettings.click;
+    const keepLabel = make("label");
+    keepLabel.append(keep, document.createTextNode(t.keepBeat));
+    options.append(count, keepLabel);
+    const duration = make("output");
+    duration.id = "intro-time";
+    duration.setAttribute("for", "count-in");
+    const note = make("p");
+    note.setAttribute("role", "status");
+    note.hidden = true;
+    const play = make("button", t.tryPractice);
+    play.id = "hear-practice";
+    play.prepend(icon("play"));
+    const player = make("audio");
+    player.controls = true;
+    player.hidden = true;
+    player.id = "practice-player";
+    label(player, t.practice);
+    let controller, url;
+    const closeSignal = new AbortController();
+    function discard() {
+      controller?.abort();
+      controller = null;
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      player.hidden = true;
+      if (url) URL.revokeObjectURL(url);
+      url = null;
+      note.hidden = true;
+      play.disabled = false;
+      play.hidden = false;
+    }
+    function update() {
+      discard();
+      practiceSettings.beats = Number(count.value);
+      practiceSettings.click = keep.checked;
+      const seconds = ((60 * practiceSettings.beats) / project.bpm).toFixed(2);
+      duration.textContent = `${project.bpm} BPM · ${t.firstBeat} ${seconds} ${t.second}`;
+    }
+    count.onchange = keep.onchange = update;
+    play.onclick = async () => {
+      audio.pause();
+      const job = new AbortController();
+      controller = job;
+      play.disabled = true;
+      note.textContent = t.working;
+      note.hidden = false;
+      try {
+        const rendered = await render("practice", job.signal);
+        if (job !== controller || !$("dialog").open) return;
+        url = URL.createObjectURL(rendered);
+        player.src = url;
+        player.hidden = false;
+        play.hidden = true;
+        note.hidden = true;
+        await player.play();
+      } catch (error) {
+        if (job !== controller || job.signal.aborted) return;
+        note.textContent = Object.hasOwn(t, error.message)
+          ? t[error.message]
+          : url
+            ? t.noPlay
+            : t.failed;
+        note.hidden = false;
+        play.disabled = false;
+      }
+    };
+    const downloads = make("div", undefined, "practice-files");
+    for (const kind of ["practice", "practice-midi"]) {
+      const midi = kind === "practice-midi";
+      const button = make("button", midi ? "MIDI" : "WAV");
+      button.id = "get-" + kind;
+      button.prepend(icon("down"));
+      label(button, t.practice + " · " + (midi ? "MIDI" : "WAV"));
+      button.onclick = () => {
+        discard();
+        $("dialog").close();
+        work("working", async (signal) => {
+          const file = await render(kind, signal);
+          Sori.download(file, "Sorieum-backing." + (midi ? "mid" : "wav"));
+        });
+      };
+      downloads.append(button);
+    }
+    panel.append(intro, options, duration, play, note, player, downloads);
+    body.append(panel);
+    update();
+    $("dialog").addEventListener(
+      "close",
+      () => {
+        discard();
+        closeSignal.abort();
+      },
+      { once: true },
+    );
+    window.addEventListener("pagehide", discard, {
+      once: true,
+      signal: closeSignal.signal,
+    });
+  }
+
   function modal(kind) {
     $("modalTitle").textContent = t[kind];
     const body = $("body");
@@ -778,6 +904,7 @@
         };
         body.append(button);
       }
+      practicePanel(body);
       body.append(make("p", t.privacy));
     }
     $("dialog").showModal();

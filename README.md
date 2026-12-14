@@ -36,6 +36,14 @@ python app.py
 5. 박자 보정은 첫 음표를 기준으로 반주의 타점을 16분음표 격자에 가깝게 옮깁니다. 잡음 줄이기는 원음을 섞을 때 적용되며 재분석 때도 사용됩니다. **합주 듣기**로 확인하고 원음과 합주를 전환해 같은 위치에서 비교하세요. 음표 편집이나 빠르기 변경으로 원음 자체가 늘어나거나 음정이 바뀌지는 않습니다.
 6. 작업은 자동 저장되지 않습니다. 창을 닫기 전에 **내보내기 → 원음 포함 편집 파일**로 저장하고 다음에 **작업 열기**로 이어서 편집하세요. 녹음이 들어간 파일은 암호화되지 않습니다.
 
+## 반주에 맞춰 연습하기
+
+믹서에서 악기를 하나 이상 켜고 **내보내기 → 연습용 반주**를 엽니다. 준비 박자 4개 또는 8개를 고르세요. 첫 박은 높은 소리로 표시합니다. **연주 중에도 박자 듣기**를 켜면 반주가 시작된 뒤에도 낮은 음량으로 박자를 들려줍니다. **반주 미리 듣기**로 확인한 뒤 WAV 또는 MIDI를 선택합니다.
+
+- 편집한 첫 음표를 연주 시작점으로 삼아 그 앞의 녹음 여백을 뺍니다. 예를 들어 120 BPM에서 네 박을 고르면 2초 뒤에 첫 박이 옵니다. 늦게 들어오는 악기만 선택하면 악기 소리는 그 뒤에 시작할 수 있습니다.
+- 연습용 WAV는 선택한 반주 악기와 박자 소리만 다시 합성합니다. 원음 채널의 음량은 영향을 주지 않습니다. 연습용 MIDI에는 박자 트랙과 반주 파트만 넣습니다. 두 파일 모두 편집한 음표의 리듬과 음정에서 유도된 정보는 남습니다.
+- 준비 박자와 박자 소리 설정은 현재 작업의 내보내기에만 사용합니다. 편집 파일을 다시 열면 기본 설정인 네 박, 반주 중 박자 소리 끔으로 돌아갑니다. 원음만 켜면 일반 내보내기는 유지되고 연습 파일은 빠집니다.
+
 ## 결과 파일
 
 | 파일 | 내용 |
@@ -43,7 +51,8 @@ python app.py
 | 합주 WAV | 선택한 악기와 켜진 원음을 섞은 22.05 kHz, 16비트 스테레오 |
 | 잡음 줄인 원음 WAV | 원음 채널을 껐더라도 녹음을 포함하는 22.05 kHz 모노 |
 | 멀티트랙 MIDI | 형식 1, 480 PPQN. 원음 트랙을 켜면 인식한 음표를 포함합니다. 녹음은 들어가지 않습니다. |
-| ZIP | 합주 WAV, MIDI, 선택한 채널의 스테레오 WAV, 음표 CSV, 설정 JSON. 원음 채널을 끄면 원음 파트가 빠집니다. |
+| 연습용 반주 | 준비 박자를 포함하는 별도 WAV와 MIDI. 녹음 소리와 원음 트랙은 빠집니다. |
+| ZIP | 합주 WAV, MIDI, 선택한 채널의 스테레오 WAV, 음표 CSV, 설정 JSON과 파일별 SHA-256. 연주 가능한 반주가 있으면 `practice/backing.wav`와 `practice/backing.mid`도 포함됩니다. |
 | 편집 JSON | **녹음 포함**. 모노로 변환한 WAV와 편집 상태를 담습니다. 편집 기록은 포함하지 않습니다. ZIP 속 설정 파일과 용도가 다릅니다. |
 
 악기마다 합성한 소리를 씁니다. 실제 악기와 음색이 다르고 MIDI는 재생 환경에 따라 달라집니다. 선율 분석은 대략 E2~C6 범위의 단일 음 높이를 추정하며, 리듬은 짧은 구간의 에너지 변화를 봅니다. 추정한 조성, 빠르기, 세기는 편집을 위한 출발점입니다. 배경 음악 분리, 다성부 채보, 무손실 원음 복원은 지원하지 않습니다.
@@ -51,12 +60,14 @@ python app.py
 ## 파일을 직접 변환하는 방법
 
 ```sh
-python cli.py --demo rhythm --output camp.zip
+python cli.py --demo rhythm --count-in 8 --click --output camp.zip
 python cli.py --wav take.wav --mode melody --style air --bpm 96 --parts guitar pad flute --output backing.zip
 python cli.py --help
 ```
 
 명령줄에서는 PCM 16비트 WAV(모노·스테레오, 8~96 kHz, 12 MiB 이내)를 받습니다. `--parts`에 `source`를 지정하지 않은 위 두 번째 명령은 반주만 내보냅니다. 기본 조합은 원음·기타·첼로·드럼입니다. 기존 출력 파일은 덮어쓰지 않습니다.
+
+ZIP의 `settings.json`에 있는 `practice`는 첫 음표 시각과 준비 박자, 반주 시작 위치를 WAV 프레임과 MIDI 틱으로 기록합니다. 연습 파일이 없으면 null입니다. 압축을 풀고 그 폴더에서 `sha256sum -c SHA256SUMS.txt`를 실행하면 파일별 손상 여부를 확인할 수 있습니다. ZIP에는 믹서에서 켜 둔 원음이 포함되므로 연습용 반주만 공유하려면 `practice` 안의 파일만 고르세요.
 
 ## 로컬 서버와 데이터
 
@@ -64,7 +75,7 @@ python cli.py --help
 
 - `GET /healthz`는 필요한 웹 파일을 점검합니다. `GET /api/demo/melody`, `GET /api/demo/rhythm`은 예제 WAV입니다.
 - `POST /api/analyze`는 `audio`(Base64 PCM WAV), `mode`(auto, rhythm, melody), `strength`(0~100)를 담은 JSON을 받습니다. 브라우저는 모노 22.05 kHz로 변환합니다.
-- `POST /api/render/{mix,midi,clean,pack}`은 `audio`와 `project`를 받습니다. `POST /api/restore`는 `version`이 `sorieum-1`인 편집 파일을 검증합니다. 모든 POST 요청은 `X-Sorieum: 1` 헤더와 JSON 본문(2 MiB 이내)이 필요합니다. 구체적인 호출 예는 `tests/test_web.py`에 있습니다.
+- `POST /api/render/{mix,midi,clean,pack,practice,practice-midi}`는 `audio`와 `project`를 받습니다. 선택 항목인 `practice` 객체는 정수 `beats`(4 또는 8)와 불리언 `click`을 받습니다. `POST /api/restore`는 `version`이 `sorieum-1`인 편집 파일을 검증합니다. 모든 POST 요청은 `X-Sorieum: 1` 헤더와 JSON 본문(2 MiB 이내)이 필요합니다. 구체적인 호출 예는 `tests/test_web.py`에 있습니다.
 - 이전 `/upload_audio`와 `/process_audio`의 경로 기반 POST는 410으로 종료했습니다. 이전 `templates/`, `static/`, `instrument.html`은 원형 보존용이며 서버와 실행 ZIP에 포함하지 않습니다. 과거 정적 파일에 노출된 구독 키는 해당 서비스에서 폐기하고 사용 내역을 확인해야 합니다. 원본 음원과 사운드폰트의 재배포 조건은 확인되지 않았습니다.
 
 ## 검사와 패키지

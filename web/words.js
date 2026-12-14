@@ -124,6 +124,33 @@
     flute: ["플루트", "Flute", "フルート", "长笛"],
     oboe: ["오보에", "Oboe", "オーボエ", "双簧管"],
     close: ["닫기", "Close", "閉じる", "关闭"],
+    practice: ["연습용 반주", "Practice backing", "練習用の伴奏", "练习伴奏"],
+    practiceHint: [
+      "녹음 소리를 빼고 첫 음 앞에서 박자를 셉니다. 아래 설정은 ZIP의 연습 파일에도 적용됩니다.",
+      "Start on the beat after the count-in. The recording is omitted. These settings also apply to the practice files in the ZIP.",
+      "録音を除き、最初の音の前にカウントを入れます。ZIP 内の練習ファイルにも適用します。",
+      "不含原始录音，在第一个音符前倒数节拍。这些设置也适用于 ZIP 中的练习文件。",
+    ],
+    countIn: ["준비 박자", "Count-in", "カウント", "预备拍"],
+    keepBeat: [
+      "연주 중에도 박자 듣기",
+      "Keep click during music",
+      "演奏中もクリック",
+      "演奏时保留节拍",
+    ],
+    tryPractice: [
+      "반주 미리 듣기",
+      "Listen to backing",
+      "伴奏を試聴",
+      "试听伴奏",
+    ],
+    firstBeat: ["첫 음", "Entry at", "開始", "起拍时间"],
+    noBacking: [
+      "반주로 연습하려면 믹서에서 원음 외의 악기를 켜세요.",
+      "Enable an instrument in the mixer to create practice files.",
+      "練習用の伴奏にはミキサーで楽器を有効にしてください。",
+      "请在混音台中启用至少一种乐器来生成练习伴奏。",
+    ],
     mixFile: ["합주 음원 · WAV", "Mix · WAV", "合奏 · WAV", "合奏音频 · WAV"],
     cleanFile: [
       "잡음 줄인 원음 · WAV",

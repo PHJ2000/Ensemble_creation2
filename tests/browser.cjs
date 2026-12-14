@@ -189,3 +189,77 @@ test("restore works with every channel muted. invalid mix rejected", async (t) =
   await p.waitForSelector("#roll button");
   assert.equal(await p.locator("#parts input:checked").count(), 0);
 });
+
+test("practice count-in, audition, WAV, MIDI, and source-only export", async (t) => {
+  const p = await setup(t, 375);
+  await p.click("#export");
+  await p.selectOption("#count-in", "8");
+  await p.check("#keep-click");
+  assert.match(await p.textContent("#intro-time"), /4\.00/);
+  await p.click("#hear-practice");
+  await p.waitForFunction(
+    () => document.querySelector("#practice-player").duration > 11,
+  );
+  assert.equal(
+    await p.evaluate(() => document.querySelector("#player").paused),
+    true,
+  );
+  await p.selectOption("#count-in", "4");
+  assert.ok(await p.isHidden("#practice-player"));
+  assert.equal(await p.getAttribute("#practice-player", "src"), null);
+  await p.selectOption("#count-in", "8");
+  await p.click("#close");
+  const wav = await get(p, "practice");
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.readUInt16LE(22), 2);
+  assert.equal(wav.readUInt32LE(24), 22050);
+  assert.ok(wav.readUInt32LE(40) / (4 * 22050) > 11);
+  const mid = await get(p, "practice-midi");
+  assert.equal(mid.toString("ascii", 0, 4), "MThd");
+  assert.ok(mid.includes(Buffer.from("count-in")));
+  assert.ok(!mid.includes(Buffer.from("source")));
+  const zip = await get(p, "pack");
+  for (const member of [
+    "practice/backing.wav",
+    "practice/backing.mid",
+    "SHA256SUMS.txt",
+  ])
+    assert.ok(zip.includes(Buffer.from(member)));
+  assert.ok(zip.includes(wav) && zip.includes(mid));
+  for (const id of ["guitar", "drum", "cello"]) await p.uncheck("#on-" + id);
+  await p.click("#export");
+  assert.equal(await p.locator("#get-practice").count(), 0);
+  assert.match(await p.textContent("fieldset.rehearsal"), /악기/);
+  await p.click("#close");
+  const original = await get(p, "pack");
+  assert.ok(!original.includes(Buffer.from("backing.wav")));
+});
+
+test("cancelled practice preview never starts when the old reply arrives", async (t) => {
+  const p = await setup(t, 320, "/en_main");
+  let resolve;
+  const pending = new Promise((r) => (resolve = r));
+  let release;
+  const gate = new Promise((r) => (release = r));
+  await p.route("**/api/render/practice", async (route) => {
+    resolve();
+    await gate;
+    await route.abort().catch(() => {});
+  });
+  await p.click("#export");
+  await p.click("#hear-practice");
+  await pending;
+  await p.click("#close");
+  release();
+  await p.click("#export");
+  assert.ok(await p.isHidden("#practice-player"));
+  assert.ok(await p.isEnabled("#hear-practice"));
+  assert.equal(
+    await p.evaluate(
+      () =>
+        document.querySelector("#dialog").scrollWidth <=
+        document.querySelector("#dialog").clientWidth,
+    ),
+    true,
+  );
+});

@@ -12,7 +12,16 @@ from flask import Flask, Response, request, send_from_directory
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from demo import example
-from g_midi import Project, arrange, bundle, integer, midi, render
+from g_midi import (
+    Practice,
+    Project,
+    arrange,
+    bundle,
+    integer,
+    midi,
+    practice_wav,
+    render,
+)
 from process_audio import AudioError, analyze, read_audio, reduce_noise, write_audio
 
 BASE = Path(__file__).resolve().parent / "web"
@@ -149,7 +158,7 @@ def restore():
 
 @app.post("/api/render/<kind>")
 def produce(kind):
-    if kind not in ("mix", "midi", "pack", "clean"):
+    if kind not in ("mix", "midi", "pack", "clean", "practice", "practice-midi"):
         return {"error": "missing"}, 404
     if not JOBS.acquire(blocking=False):
         return {"error": "occupied"}, 429
@@ -159,8 +168,13 @@ def produce(kind):
         if kind != "clean" and not any(project.levels.values()):
             raise AudioError("muted")
         parts = arrange(project)
-        if kind == "midi":
-            data, ext, mime = midi(project, parts), "mid", "audio/midi"
+        options = Practice.parse(raw.get("practice", {}))
+        if kind in ("midi", "practice-midi"):
+            settings = options if kind == "practice-midi" else None
+            data, ext, mime = midi(project, parts, settings), "mid", "audio/midi"
+        elif kind == "practice":
+            data = practice_wav(project, parts, len(samples), options)
+            ext, mime = "wav", "audio/wav"
         elif kind == "clean":
             data, ext, mime = (
                 write_audio(reduce_noise(samples, project.strength)),
@@ -171,7 +185,7 @@ def produce(kind):
             mix, stems = render(project, parts, samples, kind == "pack")
             if kind == "pack":
                 data, ext, mime = (
-                    bundle(project, parts, mix, stems),
+                    bundle(project, parts, mix, stems, options),
                     "zip",
                     "application/zip",
                 )

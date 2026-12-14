@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 
 from demo import example
-from g_midi import STYLES, VOICES, Project, arrange, bundle, render
+from g_midi import STYLES, VOICES, Practice, Project, arrange, bundle, render
 from process_audio import AudioError, analyze, read_audio
 
 
@@ -21,6 +21,16 @@ def main(args=None):
     parser.add_argument("--mode", choices=["auto", "rhythm", "melody"], default="auto")
     parser.add_argument("--style", choices=STYLES, default="folk")
     parser.add_argument("--bpm", type=int)
+    parser.add_argument(
+        "--count-in",
+        choices=(4, 8),
+        type=int,
+        default=4,
+        help="연습 반주를 시작하기 전 박자 수",
+    )
+    parser.add_argument(
+        "--click", action="store_true", help="반주 중에도 박자 소리 유지"
+    )
     parser.add_argument("--strength", type=int, default=45, help="잡음 감소 0~100")
     parser.add_argument("--snap", type=int, default=60, help="박자 보정 0~100")
     parser.add_argument(
@@ -55,7 +65,9 @@ def main(args=None):
         project = Project.parse(data, x)
         tracks = arrange(project)
         output, parts = render(project, tracks, x, True)
-        data = bundle(project, tracks, output, parts)
+        data = bundle(
+            project, tracks, output, parts, Practice(opts.count_in, opts.click)
+        )
         with opts.output.open("xb") as f:
             f.write(data)
         print(
