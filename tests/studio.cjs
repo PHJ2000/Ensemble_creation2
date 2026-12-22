@@ -553,3 +553,55 @@ for (const writing of [false, true]) {
     },
   );
 }
+
+test("mixer commits one step after a slow tempo edit and preserves zero on redo", async (t) => {
+  const p = await pageFor(t);
+  await p.click("[data-tab=mix]");
+  const volume = p.locator('[aria-label="주선율 음량"]');
+  const original = Number(await volume.inputValue());
+  const tempo = Number(await p.inputValue("#tempo")) + 1;
+  const request = "**/api/studio/edit/validate";
+  let release;
+  const hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  await p.route(request, async (r) => {
+    await hold;
+    await r.continue();
+  });
+  const sent = p.waitForRequest(request);
+  await value(p, "tempo", tempo);
+  await sent;
+  try {
+    await volume.evaluate((v) => {
+      for (const level of [40, 6, 0]) {
+        v.value = String(level);
+        v.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      v.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  } finally {
+    release();
+  }
+  const waitLevel = async (level) =>
+    p.waitForFunction(
+      (level) =>
+        JSON.parse(sessionStorage.getItem("sori-studio-tab"))?.song?.mix.lead
+          .level === level,
+      level,
+    );
+  await waitLevel(0);
+  await p.unroute(request);
+  assert.equal((await draftSong(p)).tempo, tempo);
+  await p.click("#undo");
+  await waitLevel(original);
+  assert.equal((await draftSong(p)).tempo, tempo);
+  await p.click("#redo");
+  await waitLevel(0);
+  assert.equal(await volume.inputValue(), "0");
+  await p.click('[aria-label="주선율 음소거"]');
+  assert.equal((await draftSong(p)).mix.lead.mute, true);
+  await p.click("#resetMix");
+  await waitLevel(100);
+  assert.equal((await draftSong(p)).mix.lead.mute, false);
+});

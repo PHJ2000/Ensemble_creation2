@@ -13,6 +13,8 @@ import {
   crop,
 } from "../web/hum-edit.js";
 import { Preview } from "../web/hum-player.js";
+import { RenderJob } from "../web/studio-render.js";
+import { withLevel, defaultMix } from "../web/studio-mixer.js";
 import {
   exampleVerse,
   lyricText,
@@ -226,4 +228,124 @@ test("a sample verse is only offered for the matching untouched instrumental tun
   assert.equal(exampleVerse(tune, false, ""), "");
   tune.notes.pop();
   assert.equal(exampleVerse(tune, true, ""), "");
+});
+
+test("an early cancellation waits for and cancels the correct server token once", async () => {
+  const calls = [];
+  let started;
+  const pending = new Promise((resolve) => {
+    started = resolve;
+  });
+  const job = new RenderJob(async (path, body) => {
+    calls.push([path, body]);
+    if (path === "render") return pending;
+  });
+  const song = { lead: "gayageum" };
+  const result = job.run(song, assert.fail, assert.fail);
+  job.cancel();
+  job.cancel();
+  started({ token: "new" });
+  assert.equal(await result, undefined);
+  assert.deepEqual(calls, [
+    ["render", { song }],
+    ["cancel", { token: "new" }],
+  ]);
+});
+
+test("a cancellation while decoding discards every track and skips the next request", async () => {
+  const calls = [];
+  let network;
+  const job = new RenderJob(async (path, body, binary, signal) => {
+    calls.push(path);
+    if (path === "render") return { token: "token" };
+    assert.equal(body.token, "token");
+    if (path === "status")
+      return { state: "done", channels: ["lead", "gugak", "drums"] };
+    if (path === "cancel") return;
+    network = signal;
+    assert.equal(binary, true);
+    return { arrayBuffer: async () => path };
+  });
+  const result = await job.run(
+    { lead: "singer" },
+    async (bytes) => {
+      if (bytes === "listen/gugak") job.cancel();
+      return bytes;
+    },
+    () => {},
+  );
+  assert.equal(result, undefined);
+  assert.equal(network.aborted, true);
+  assert.deepEqual(calls, [
+    "render",
+    "status",
+    "listen/lead",
+    "listen/gugak",
+    "cancel",
+  ]);
+});
+
+test("a finished render releases the complete set with its own progress and token", async () => {
+  let waiting = true;
+  const job = new RenderJob(async (path) => {
+    if (path === "render") return { token: "t" };
+    if (path === "status") {
+      if (waiting) {
+        waiting = false;
+        return {
+          state: "working",
+          stages: { orchestra: [1, 1], vocal: [1, 2] },
+        };
+      }
+      return { state: "done", channels: ["lead", "gugak"] };
+    }
+    return { arrayBuffer: async () => path };
+  });
+  const progress = [];
+  const result = await job.run(
+    { lead: "singer" },
+    async (bytes) => bytes.split("/").pop(),
+    (label, value) => progress.push([label, value]),
+  );
+  assert.deepEqual(progress[0], ["가창 1 / 2", 40]);
+  assert.deepEqual(progress.at(-1), ["트랙 불러오기 2 / 2", 100]);
+  assert.deepEqual(result, {
+    token: "t",
+    buffers: { lead: "lead", gugak: "gugak" },
+  });
+});
+
+test("a failed job does not attempt to decode incomplete tracks", async () => {
+  const job = new RenderJob(async (path) =>
+    path === "render"
+      ? { token: "t" }
+      : { state: "failed", error: "연주 오류" },
+  );
+  await assert.rejects(
+    job.run({ lead: "singer" }, assert.fail, assert.fail),
+    /연주 오류/,
+  );
+});
+
+test("a mixer preview never mutates the old score and treats zero as a value", () => {
+  const lead = { level: 80, pan: -15, solo: true, mute: false };
+  const other = { ...lead };
+  const song = { mix: { lead, other } };
+  const muted = withLevel(song, "lead", "mute");
+  const silent = withLevel(muted, "lead", "level", 0);
+  assert.equal(song.mix.lead.mute, false);
+  assert.equal(muted.mix.lead.mute, true);
+  assert.equal(muted.mix.lead.level, 80);
+  assert.equal(silent.mix.lead.level, 0);
+  assert.equal(silent.mix.other, other);
+  assert.equal(withLevel(silent, "lead", "level", 0), silent);
+  assert.equal(withLevel(silent, "missing", "mute"), silent);
+  const reset = defaultMix(silent);
+  assert.deepEqual(reset.lead, {
+    level: 100,
+    pan: 0,
+    solo: false,
+    mute: false,
+  });
+  assert.notEqual(reset.lead, reset.other);
 });

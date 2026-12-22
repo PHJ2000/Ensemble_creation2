@@ -1,4 +1,6 @@
 import { EditHistory, EditQueue } from "./edit-history.js";
+import { withLevel, createMixer, defaultMix } from "./studio-mixer.js";
+import { RenderJob } from "./studio-render.js";
 import { StudioSession } from "./studio-session.js";
 import {
   saveFile,
@@ -431,7 +433,7 @@ function renderState(reset = false) {
         : "VSCO 2 CE · 44.1 kHz";
   for (const el of all("[data-style]")) press(el, el.dataset.style === s.style);
   paintTransport();
-  mixer();
+  mixer(state.data, state.info.channels);
   countLyrics();
   showPart(reset);
   inspector();
@@ -716,102 +718,30 @@ function bounds() {
   ]);
 }
 
-const faders = new Map();
-function mixer() {
-  const active = new Set(state.data.events.map((e) => e[0]));
-  for (const [id, title] of Object.entries(state.info.channels).sort(
-    ([a], [b]) =>
-      Object.keys(shades).indexOf(a) - Object.keys(shades).indexOf(b),
-  )) {
-    const level = song().mix[id];
-    if (!faders.has(id)) {
-      const el = node("div", undefined, "fader");
-      el.style.setProperty("--accent", shades[id]);
-      const val = node("output");
-      const set = (key, level) =>
-        queue
-          .run(() => {
-            if (!song().mix[id]) return;
-            const value = level ?? !song().mix[id][key];
-            if (song().mix[id][key] === value) return;
-            edits.remember(snapshot());
-            state.data.song = {
-              ...song(),
-              mix: { ...song().mix, [id]: { ...song().mix[id], [key]: value } },
-            };
-            state.dirty = true;
-            $("undo").disabled = false;
-            $("redo").disabled = true;
-            transport.sync(state.data);
-            draft();
-            mixer();
-          })
-          .catch(fail);
-      const m = button("M", () => set("mute"), "");
-      const solo = button("S", () => set("solo"), "");
-      m.title = title + " 음소거";
-      solo.title = title + " 솔로";
-      m.setAttribute("aria-label", m.title);
-      solo.setAttribute("aria-label", solo.title);
-      const makeRange = (key, min, max, label) => {
-        const x = node("input");
-        x.type = "range";
-        x.min = min;
-        x.max = max;
-        x.setAttribute("aria-label", title + " " + label);
-        x.oninput = () => {
-          const old = state.data;
-          const changed = { ...song().mix[id], [key]: +x.value };
-          transport.sync({
-            ...old,
-            song: { ...old.song, mix: { ...old.song.mix, [id]: changed } },
-          });
-          if (key === "level") val.textContent = x.value + "%";
-          else x.title = "좌우 " + x.value;
-        };
-        x.onchange = () => set(key, +x.value);
-        x.ondblclick = () => set(key, key === "level" ? 100 : 0);
-        return x;
-      };
-      const volume = makeRange("level", 0, 150, "음량");
-      const pan = makeRange("pan", -100, 100, "좌우");
-      pan.className = "pan";
-      el.append(
-        row(
-          node("i", undefined, "swatch"),
-          node("strong", title),
-          node("span", undefined, "spacer"),
-          m,
-          solo,
-        ),
-        row(volume, val, pan),
-      );
-      $("faders").append(el);
-      faders.set(id, { el, m, solo, volume, pan, val });
-    }
-    const { el, m, solo, volume, pan, val } = faders.get(id);
-    for (const control of [m, solo, volume, pan])
-      control.disabled = !active.has(id);
-    el.classList.toggle("off", !active.has(id) || level.mute);
-    volume.value = level.level;
-    pan.value = level.pan;
-    val.textContent = level.level + "%";
-    pan.title = "좌우 " + level.pan + " · 두 번 눌러 가운데";
-    press(m, level.mute);
-    press(solo, level.solo);
-  }
+const mixer = createMixer($("faders"), previewMix, commitMix);
+
+function previewMix(id, key, value) {
+  transport.sync({ ...state.data, song: withLevel(song(), id, key, value) });
+}
+function commitMix(id, key, value) {
+  return queue
+    .run(() => {
+      const next = withLevel(song(), id, key, value);
+      if (next === song()) return;
+      edits.remember(snapshot());
+      state.data.song = next;
+      state.dirty = true;
+      $("undo").disabled = false;
+      $("redo").disabled = true;
+      transport.sync(state.data);
+      draft();
+      mixer(state.data, state.info.channels);
+    })
+    .catch(fail);
 }
 function resetMix() {
   edits.remember(snapshot());
-  state.data.song = {
-    ...song(),
-    mix: Object.fromEntries(
-      Object.keys(song().mix).map((k) => [
-        k,
-        { level: 100, pan: 0, mute: false, solo: false },
-      ]),
-    ),
-  };
+  state.data.song = { ...song(), mix: defaultMix(song()) };
   state.dirty = true;
   transport.sync(state.data);
   renderState();
@@ -826,9 +756,7 @@ function lock(on) {
 function cancelRender() {
   const active = state.running;
   if (!active) return;
-  active.stop = true;
-  active.net.abort();
-  if (active.token) api("cancel", { token: active.token }).catch(() => {});
+  active.cancel();
   $("cancel").disabled = true;
   $("stage").textContent = "취소 중";
 }
@@ -865,11 +793,7 @@ async function synthesize() {
     paintTransport();
   }
   if (!readyToRender()) return;
-  const active = (state.running = {
-    token: null,
-    net: new AbortController(),
-    stop: false,
-  });
+  const active = (state.running = new RenderJob(api));
   state.token = "";
   transport.clear();
   lock(true);
@@ -877,53 +801,24 @@ async function synthesize() {
   $("stage").textContent = "악기 준비";
   $("progress").value = 0;
   try {
-    const { token } = await api("render", { song: song() });
-    active.token = token;
-    if (active.stop) {
-      await api("cancel", { token });
-      return;
-    }
-    const opts = active.net.signal;
-    let status;
-    for (;;) {
-      status = await api("status", { token }, false, opts);
-      if (status.state === "done") break;
-      if (status.state !== "working")
-        throw Error(status.error || "합성을 취소했어요.");
-      const { orchestra, vocal, mix } = status.stages;
-      const done = (a) => (a ? a[0] / a[1] : 0);
-      const w = song().lead === "singer" ? 0.72 : 0;
-      $("progress").value =
-        5 +
-        (62 - w * 75) * done(orchestra) +
-        w * 75 * done(vocal) +
-        15 * done(mix);
-      $("stage").textContent = mix
-        ? "잔향과 밸런스"
-        : vocal
-          ? `가창 ${vocal[0]} / ${vocal[1]}`
-          : "관현악 연주";
-      await new Promise((resolve) => setTimeout(resolve, 180));
-    }
-    const buffers = {};
-    for (const id of status.channels) {
-      $("stage").textContent =
-        `트랙 불러오기 ${Object.keys(buffers).length + 1} / ${status.channels.length}`;
-      const response = await api("listen/" + id, { token }, true, opts);
-      buffers[id] = await transport.decode(await response.arrayBuffer());
-      $("progress").value =
-        82 + (18 * Object.keys(buffers).length) / status.channels.length;
-      if (active.stop) return;
-    }
-    transport.buffers = buffers;
-    state.token = token;
+    const result = await active.run(
+      song(),
+      (bytes) => transport.decode(bytes),
+      (text, value) => {
+        $("stage").textContent = text;
+        $("progress").value = value;
+      },
+    );
+    if (active.cancelled) return;
+    transport.buffers = result.buffers;
+    state.token = result.token;
     switchMode(true);
     transport.seek(transport.loop ? transport.loop.a * transport.step : 0);
     say("합성을 마쳤어요. 재생하거나 믹서에서 트랙별로 들어 보세요.");
   } catch (e) {
-    if (!active.stop) fail(e);
+    if (!active.cancelled) fail(e);
   } finally {
-    if (active.stop) say("합성을 취소했어요. 악보는 그대로예요.");
+    if (active.cancelled) say("합성을 취소했어요. 악보는 그대로예요.");
     state.running = null;
     lock(false);
   }

@@ -30,6 +30,8 @@ BASE = Path(__file__).resolve().parent / "web"
 FILES = {
     "edit-history.js",
     "studio-session.js",
+    "studio-render.js",
+    "studio-mixer.js",
     "studio-lyrics.js",
     "hum-live.js",
     "hum-mic.js",
