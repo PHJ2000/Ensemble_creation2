@@ -1,5 +1,6 @@
 import {
   saveFile,
+  notices,
   $,
   all,
   button,
@@ -77,15 +78,8 @@ const roll = new Roll({
         ),
 });
 
-let toastTimer;
-function say(text, error = false) {
-  const t = $("toast");
-  clearTimeout(toastTimer);
-  t.hidden = false;
-  t.textContent = text;
-  t.classList.toggle("error", error);
-  toastTimer = setTimeout(() => (t.hidden = true), error ? 6000 : 3300);
-}
+const notice = notices($("toast"), "error", 3300, 6000);
+const say = notice.show;
 function fail(e) {
   const message = e instanceof Error ? e.message : String(e);
   const text =
@@ -183,6 +177,7 @@ const snapshot = () => ({
   draft: state.lyricDraft,
 });
 function draft() {
+  notice.refresh();
   if (!state.data) return;
   try {
     if (state.dirty || state.lyricDraft)
@@ -1265,6 +1260,8 @@ async function save(kind) {
     voice: "-주선율",
     backing: "-반주",
   };
+  const project = kind === "project" || kind === "pack";
+  const checkpoint = project && JSON.stringify(song());
   lock(true);
   try {
     const response = await api(
@@ -1273,15 +1270,20 @@ async function save(kind) {
       true,
     );
     const blob = await response.blob();
-    const savedMessage = await saveFile(
+    const result = await saveFile(
       blob,
       song().title + (suffix[kind] || "") + "." + (ext[kind] || kind),
     );
-    if (kind === "project" || kind === "pack") {
-      state.dirty = false;
-      draft();
-    }
-    say(savedMessage);
+    if (!project || !state.dirty) say(result.message);
+    else
+      notice.project(
+        result,
+        () => !state.lyricDraft && JSON.stringify(song()) === checkpoint,
+        () => {
+          state.dirty = false;
+          draft();
+        },
+      );
   } finally {
     lock(false);
   }

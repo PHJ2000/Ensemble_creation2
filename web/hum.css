@@ -949,6 +949,20 @@ dialog .actions button {
   margin: 7px 13px 5px 0;
   color: var(--pine);
 }
+#notice button {
+  pointer-events: auto;
+  margin: 8px 8px 0 0;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+#notice .confirm-save {
+  background: white;
+  color: #153d37;
+}
 #notice {
   position: fixed;
   z-index: 10;

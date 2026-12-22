@@ -16,8 +16,9 @@ before(async () => {
   );
 });
 after(async () => browser?.close());
-async function pageFor(t, width = 1340) {
+async function pageFor(t, width = 1340, acceptDownloads = true) {
   const p = await browser.newPage({
+    acceptDownloads,
     viewport: { width, height: 870 },
     locale: "ko-KR",
   });
@@ -284,4 +285,76 @@ test("fit lyrics on a hummed tune, preserve the original instrument and undo in 
     () => document.querySelector("#lead").value === "gayageum",
   );
   assert.equal(await p.inputValue("#lyrics"), "별이 떠");
+});
+
+const draftSong = (p) =>
+  p.evaluate(
+    () => JSON.parse(sessionStorage.getItem("sori-studio-tab"))?.song ?? null,
+  );
+
+test("a blocked project download keeps the studio tab recoverable", async (t) => {
+  const p = await pageFor(t, 1340, false);
+  await value(p, "title", "다운로드를 취소한 곡");
+  const prior = await draftSong(p);
+  assert.equal(prior.title, "다운로드를 취소한 곡");
+  const waiting = p.waitForEvent("download");
+  await p.click("#save");
+  assert.ok(await (await waiting).failure());
+  await p.waitForSelector("#top:not([inert])");
+  assert.deepEqual(await draftSong(p), prior);
+  assert.ok(await p.isVisible("#saved.pending"));
+  await p.reload();
+  await p.waitForFunction(() =>
+    document.title.includes("다운로드를 취소한 곡"),
+  );
+  assert.deepEqual(await draftSong(p), prior);
+});
+
+test("project confirmation clears only the matching studio draft", async (t) => {
+  const p = await pageFor(t);
+  await value(p, "title", "저장할 곡");
+  assert.equal((await project(p)).title, "저장할 곡");
+  const previous = await p.waitForSelector("#toast .confirm-save");
+  await value(p, "title", "새 수정본");
+  await previous.evaluate((button) => button.click());
+  assert.equal((await draftSong(p)).title, "새 수정본");
+  assert.equal((await project(p)).title, "새 수정본");
+  await p.click("#toast .confirm-save");
+  assert.equal(await draftSong(p), null);
+  assert.equal(await p.isVisible("#saved.pending"), false);
+});
+
+test("MIDI export, native cancellation and write failure keep the project draft", async (t) => {
+  const p = await pageFor(t);
+  await value(p, "title", "직접 저장");
+  const before = await draftSong(p);
+  const midi = await download(p, "MIDI");
+  assert.equal(midi.subarray(0, 4).toString(), "MThd");
+  assert.deepEqual(await draftSong(p), before);
+  assert.equal(await p.isVisible("#toast .confirm-save"), false);
+  await p.evaluate(() => {
+    window.sorieumSaveFeedback = true;
+    const results = ["cancelled", "failed", "unknown", "saved"];
+    HTMLAnchorElement.prototype.click = function () {
+      window.dispatchEvent(
+        new CustomEvent("sorieum-save", {
+          detail: { url: this.href, result: results.shift() },
+        }),
+      );
+    };
+  });
+  for (const text of [
+    "취소했어요",
+    "실패했어요",
+    "확인할 수 없어요",
+    "저장했어요",
+  ]) {
+    await p.click("#save");
+    await p.waitForFunction(
+      (s) => document.querySelector("#toast").textContent.includes(s),
+      text,
+    );
+    assert.deepEqual(await draftSong(p), text === "저장했어요" ? null : before);
+    assert.equal(await p.isVisible("#toast .confirm-save"), false);
+  }
 });

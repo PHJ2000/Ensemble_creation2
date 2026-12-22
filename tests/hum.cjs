@@ -16,8 +16,9 @@ before(async () => {
   );
 });
 after(async () => browser?.close());
-async function pageFor(t, width = 1280, init) {
+async function pageFor(t, width = 1280, init, acceptDownloads = true) {
   const p = await browser.newPage({
+    acceptDownloads,
     viewport: { width, height: 890 },
     locale: "ko-KR",
   });
@@ -475,4 +476,36 @@ test("the original hum exercises offer optional lyrics that fit and protect edit
     await q.close();
     await p.click("#back");
   }
+});
+
+test("a blocked project download keeps the hum unsaved", async (t) => {
+  const p = await pageFor(t, 1280, undefined, false);
+  await example(p);
+  await p.click("[data-patch=daegeum]");
+  await p.waitForSelector("#dirty:visible");
+  await p.click("#save");
+  const waiting = p.waitForEvent("download");
+  await p.click("#download");
+  assert.ok(await (await waiting).failure());
+  await p.waitForSelector("#busy", { state: "hidden" });
+  assert.ok(await p.isVisible("#dirty"));
+  await p.click("#notice .dismiss-save");
+  assert.ok(await p.isVisible("#dirty"));
+});
+
+test("only the downloaded hum can be acknowledged, never a later edit", async (t) => {
+  const p = await pageFor(t, 390);
+  await example(p);
+  await p.click("[data-patch=daegeum]");
+  await project(p);
+  assert.ok(await p.isVisible("#dirty"));
+  const previous = await p.waitForSelector("#notice .confirm-save");
+  await p.click("[data-patch=gayageum]");
+  await previous.evaluate((button) => button.click());
+  assert.ok(await p.isVisible("#dirty"));
+  await project(p);
+  await p.click("#notice .confirm-save");
+  assert.equal(await p.isVisible("#dirty"), false);
+  await p.click("[data-patch=daegeum]");
+  assert.ok(await p.isVisible("#dirty"));
 });

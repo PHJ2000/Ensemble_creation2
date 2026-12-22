@@ -1,4 +1,4 @@
-import { saveFile, $, all, press, icon, node, button } from "./ui.js";
+import { saveFile, notices, $, all, press, icon, node, button } from "./ui.js";
 for (const el of all("[data-icon]")) {
   icon(el, el.dataset.icon);
   if (el.title && !el.textContent.trim())
@@ -59,15 +59,8 @@ const defaults = {
   hum: 76,
 };
 const tickFields = ["space", "expression", "snap", "detail"];
-const messages = $("notice");
-let timer;
-function message(text, problem = false) {
-  clearTimeout(timer);
-  messages.textContent = text;
-  messages.classList.toggle("problem", problem);
-  messages.hidden = false;
-  timer = setTimeout(() => (messages.hidden = true), problem ? 6200 : 3400);
-}
+const notice = notices($("notice"), "problem", 3400, 6200);
+const message = notice.show;
 function fail(e) {
   if (e?.name === "AbortError") return;
   const error = e?.message;
@@ -111,6 +104,7 @@ function setBusy(text) {
   $("busy").hidden = !lock;
 }
 function reflectTitle() {
+  notice.refresh();
   document.title = score ? score.title + " · 소리이음" : "소리이음 · 허밍 연주";
   $("dirty").hidden = !dirty();
   if (score) $("editorTitle").textContent = score.title + " · 허밍 연주 편집";
@@ -975,20 +969,28 @@ $("download").onclick = async () => {
   try {
     const name = score.title;
     if (kind === "original") {
-      message(await saveFile(source.blob, name + "-허밍.wav"));
+      message((await saveFile(source.blob, name + "-허밍.wav")).message);
       return;
     }
     if (kind === "project") {
+      const checkpoint = JSON.stringify(score);
+      const take = loadToken;
       const data = await parse("check", { score });
       if (include) data.audio = source.audio;
-      message(
-        await saveFile(
-          new Blob([JSON.stringify(data)], { type: "application/json" }),
-          name + ".hum.json",
-        ),
+      const result = await saveFile(
+        new Blob([JSON.stringify(data)], { type: "application/json" }),
+        name + ".hum.json",
       );
-      saved = JSON.stringify(score);
-      reflectTitle();
+      if (checkpoint === saved) message(result.message);
+      else
+        notice.project(
+          result,
+          () => take === loadToken && JSON.stringify(score) === checkpoint,
+          () => {
+            saved = checkpoint;
+            reflectTitle();
+          },
+        );
       return;
     }
     const payload = { score };
@@ -998,13 +1000,15 @@ $("download").onclick = async () => {
     }
     const data = await (await request("file/" + kind, payload)).blob();
     message(
-      await saveFile(
-        data,
-        name +
-          (payload.withHum ? "-함께" : "") +
-          "." +
-          (kind === "pack" ? "zip" : kind),
-      ),
+      (
+        await saveFile(
+          data,
+          name +
+            (payload.withHum ? "-함께" : "") +
+            "." +
+            (kind === "pack" ? "zip" : kind),
+        )
+      ).message,
     );
   } catch (e) {
     fail(e);

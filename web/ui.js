@@ -215,14 +215,78 @@ export async function saveFile(blob, name) {
     if (result === "cancelled") throw Error("저장을 취소했어요.");
     if (result === "failed")
       throw Error("저장에 실패했어요. 다른 위치에 다시 저장해 주세요.");
-    if (result === "unknown")
+    if (!["browser", "saved"].includes(result))
       throw Error("저장이 끝났는지 확인할 수 없어요. 파일을 확인해 주세요.");
-    return result === "saved"
-      ? "파일을 저장했어요."
-      : "파일을 만들었어요. 브라우저 다운로드에서 확인하세요.";
+    return {
+      confirmed: result === "saved",
+      message:
+        result === "saved"
+          ? "파일을 저장했어요."
+          : "다운로드를 요청했어요. 브라우저에서 파일을 확인하세요.",
+    };
   } finally {
     link.remove();
     dispose?.();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
+}
+
+// Keep an unconfirmed download separate from the editor's saved checkpoint.
+// A later edit, notice or dismissal must invalidate even an old button reference.
+export function notices(el, errorClass, normalMs, errorMs) {
+  let timer, current;
+  function close() {
+    clearTimeout(timer);
+    current = null;
+    el.hidden = true;
+    el.replaceChildren();
+  }
+  function show(text, problem = false) {
+    close();
+    el.textContent = text;
+    el.classList.toggle(errorClass, problem);
+    el.hidden = false;
+    timer = setTimeout(close, problem ? errorMs : normalMs);
+  }
+  function refresh() {
+    if (current && !current()) close();
+  }
+  function project(result, matches, markSaved) {
+    if (!matches()) {
+      show("저장 요청 이후 바뀐 내용이 있어요. 현재 작업을 다시 저장하세요.");
+      return;
+    }
+    if (result.confirmed) {
+      markSaved();
+      show(result.message);
+      return;
+    }
+    close();
+    current = matches;
+    const confirm = button(
+      "파일을 확인했어요",
+      () => {
+        if (current !== matches || !matches()) return;
+        close();
+        markSaved();
+        show("확인한 파일을 기준으로 변경 사항을 표시해요.");
+      },
+      "confirm-save",
+    );
+    const dismiss = button(
+      "닫기",
+      () => {
+        if (current === matches) close();
+      },
+      "dismiss-save",
+    );
+    el.classList.remove(errorClass);
+    el.append(
+      node("div", "다운로드 폴더에 프로젝트 파일이 있는지 확인하세요."),
+      confirm,
+      dismiss,
+    );
+    el.hidden = false;
+  }
+  return { show, project, refresh };
 }
