@@ -1,6 +1,8 @@
 """A failed recording export must not leave a broken ZIP at the chosen name."""
 
+import errno
 import io
+import os
 import tempfile
 import unittest
 from contextlib import contextmanager, redirect_stderr
@@ -89,3 +91,54 @@ class OutputTest(unittest.TestCase):
             write_output(self.path, (b"data",))
         self.assertTrue(self.path.is_symlink())
         self.assertFalse(missing.exists())
+
+    def test_volume_without_links_still_refuses_to_replace_existing_file(self):
+        with patch(
+            "atomic_output.os.link", side_effect=OSError(errno.ENOTSUP, "links")
+        ):
+            write_output(self.path, (b"first", b" song"))
+            with self.assertRaises(FileExistsError):
+                write_output(self.path, (b"second",))
+        self.assertEqual(self.path.read_bytes(), b"first song")
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_failed_copy_on_volume_without_links_cleans_its_own_output(self):
+        def interrupted(source, target):
+            target.write(source.read(2))
+            raise OSError("write interrupted")
+
+        with (
+            patch("atomic_output.os.link", side_effect=OSError(errno.EPERM, "links")),
+            patch("shutil.copyfileobj", side_effect=interrupted),
+            self.assertRaisesRegex(OSError, "write interrupted"),
+        ):
+            write_output(self.path, (b"recording",))
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_disk_full_does_not_trigger_nonatomic_copy(self):
+        with (
+            patch(
+                "atomic_output.os.link", side_effect=OSError(errno.ENOSPC, "disk full")
+            ),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            write_output(self.path, (b"recording",))
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "open files cannot be replaced")
+    def test_interrupted_copy_leaves_a_replacement_alone(self):
+        def interrupted(source, target):
+            target.write(source.read(2))
+            other = self.root / "next.zip"
+            other.write_bytes(b"new")
+            other.replace(self.path)
+            raise OSError("write interrupted")
+
+        with (
+            patch("atomic_output.os.link", side_effect=OSError(errno.ENOTSUP, "links")),
+            patch("shutil.copyfileobj", side_effect=interrupted),
+            self.assertRaisesRegex(OSError, "write interrupted"),
+        ):
+            write_output(self.path, (b"recording",))
+        self.assertEqual(self.path.read_bytes(), b"new")
+        self.assertEqual(list(self.root.iterdir()), [self.path])
