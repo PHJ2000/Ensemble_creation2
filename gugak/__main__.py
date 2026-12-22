@@ -5,14 +5,13 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import os
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 
 import soundfile as sf
 import soxr
 
+from atomic_output import write_output
 from process_audio import RATE, AudioError, read_audio
 
 from .catalog import INDEX, RANGES
@@ -48,15 +47,7 @@ def read_file(path, offset=None, seconds=None):
 def write(path, chunks, force):
     if path.exists() and not force:
         raise ScoreError("같은 이름이 있어요. 경로를 바꾸거나 --force를 사용하세요.")
-    with tempfile.TemporaryDirectory(dir=path.parent) as work:
-        temp = Path(work) / "output"
-        with temp.open("wb") as out:
-            for chunk in chunks:
-                out.write(chunk)
-        if force:
-            os.replace(temp, path)
-        else:
-            os.link(temp, path)
+    write_output(path, chunks, force=force)
 
 
 def main(argv=None):

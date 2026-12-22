@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
+
+from atomic_output import write_output
 
 from .compose import compose
 from .examples import SCORES, example
@@ -35,15 +35,7 @@ def save(song, path, kind, force=False):
         chunks = (
             archive(take, song) if kind == "pack" else [export_take(take, song, kind)]
         )
-    with tempfile.TemporaryDirectory(dir=path.parent) as work:
-        tmp = Path(work) / "out"
-        with tmp.open("wb") as f:
-            for chunk in chunks:
-                f.write(chunk)
-        if force:
-            os.replace(tmp, path)
-        else:
-            os.link(tmp, path)
+    write_output(path, chunks, force=force)
     print(path)
 
 
