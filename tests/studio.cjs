@@ -358,3 +358,144 @@ test("MIDI export, native cancellation and write failure keep the project draft"
     assert.equal(await p.isVisible("#toast .confirm-save"), false);
   }
 });
+
+test("reload after a failed draft check keeps the original song and lyrics", async (t) => {
+  const p = await pageFor(t);
+  await value(p, "title", "남겨 둔 가락");
+  await p.fill("#lyrics", "산길의 바람");
+  const stored = () =>
+    p.evaluate(() => sessionStorage.getItem("sori-studio-tab"));
+  const before = await stored();
+  assert.equal(JSON.parse(before).lyrics, "산길의 바람");
+  const request = "**/api/studio/edit/validate";
+  await p.route(request, (route) =>
+    route.fulfill({ status: 503, json: { error: "임시 오류" } }),
+  );
+  await p.reload();
+  await p.waitForSelector("#top:not([inert])");
+  await p.waitForFunction(() =>
+    document.querySelector("#toast").textContent.includes("임시 오류"),
+  );
+  assert.equal(
+    (await stored()) === before,
+    true,
+    "lost the unsaved draft on startup",
+  );
+  await p.unroute(request);
+  await p.reload();
+  await p.waitForFunction(() => document.title.includes("남겨 둔 가락"));
+  assert.equal(await p.inputValue("#lyrics"), "산길의 바람");
+});
+
+test("a delayed tempo validation keeps a newer title and its undo step", async (t) => {
+  const p = await pageFor(t);
+  const original = await p.inputValue("#title");
+  const tempo = Number(await p.inputValue("#tempo")) + 2;
+  let release;
+  const paused = new Promise((resolve) => {
+    release = resolve;
+  });
+  const route = "**/api/studio/edit/validate";
+  await p.route(route, async (r) => {
+    await paused;
+    await r.continue();
+  });
+  const sent = p.waitForRequest("**/api/studio/edit/validate");
+  await value(p, "tempo", tempo);
+  await sent;
+  try {
+    await value(p, "title", "제목을 바꾼 뒤");
+  } finally {
+    release();
+  }
+  await p.waitForFunction(
+    (tempo) =>
+      JSON.parse(sessionStorage.getItem("sori-studio-tab"))?.song?.tempo ===
+      tempo,
+    tempo,
+  );
+  await p.unroute(route);
+  assert.equal((await draftSong(p)).title, "제목을 바꾼 뒤");
+  await edit(p, "validate", () => p.click("#undo"));
+  assert.equal(await p.inputValue("#title"), original);
+  assert.equal(Number(await p.inputValue("#tempo")), tempo);
+});
+
+test("lyrics typed during composition survive the previous request", async (t) => {
+  const p = await pageFor(t);
+  await p.fill("#lyrics", "첫 소절");
+  let resume;
+  const hold = new Promise((resolve) => {
+    resume = resolve;
+  });
+  const path = "**/api/studio/edit/compose";
+  await p.route(path, async (r) => {
+    await hold;
+    await r.continue();
+  });
+  const sent = p.waitForRequest(path);
+  await p.click("#compose");
+  await sent;
+  const done = p.waitForResponse(path);
+  try {
+    await p.fill("#lyrics", "다음 소절도 쓸 거야");
+  } finally {
+    resume();
+  }
+  const data = await (await done).json();
+  await p.waitForFunction(
+    (name) =>
+      JSON.parse(sessionStorage.getItem("sori-studio-tab"))?.song?.title ===
+      name,
+    data.song.title,
+  );
+  assert.equal(await p.inputValue("#lyrics"), "다음 소절도 쓸 거야");
+  await p.reload();
+  await p.waitForSelector("#top:not([inert])");
+  assert.equal(await p.inputValue("#lyrics"), "다음 소절도 쓸 거야");
+});
+
+test("a failed hum transfer can retry in this tab without a microphone recording", async (t) => {
+  const p = await pageFor(t);
+  const take = {
+    score: {
+      version: "sorieum-hum-1",
+      title: "다시 찾은 허밍",
+      instrument: "gayageum",
+      bpm: 100,
+      duration: 2300,
+      notes: [57, 60, 62, 67, 64].map((pitch, i) => ({
+        pitch,
+        start: 100 + i * 425,
+        duration: 385,
+        curve: [0, 11, 0],
+      })),
+    },
+  };
+  const key = "sori-take";
+  await p.evaluate(
+    ({ key, take }) => {
+      sessionStorage.setItem(key, JSON.stringify(take));
+      location.hash = "take";
+    },
+    { key, take },
+  );
+  const request = "**/api/studio/edit/hum";
+  const read = () =>
+    p.evaluate((key) => JSON.parse(sessionStorage.getItem(key)), key);
+  await p.route(request, (r) =>
+    r.fulfill({ status: 503, json: { error: "가락 전송 지연" } }),
+  );
+  await p.reload();
+  await p.waitForFunction(() =>
+    document.querySelector("#toast").textContent.includes("가락 전송 지연"),
+  );
+  assert.deepEqual(await read(), take);
+  assert.equal(new URL(p.url()).hash, "#take");
+  await p.unroute(request);
+  await p.reload();
+  await p.waitForFunction(() => document.title.includes("다시 찾은 허밍"));
+  assert.equal(await read(), null);
+  assert.equal(new URL(p.url()).hash, "");
+  assert.equal((await draftSong(p)).lead, "gayageum");
+});

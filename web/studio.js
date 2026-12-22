@@ -51,6 +51,8 @@ const fieldIds = [
 ];
 const sliders = ["velocity", "vibrato", "slide"];
 const draftKey = "sori-studio-tab";
+let protectDraft = false;
+let storageFailure = false;
 const transport = new Player(showTime, () => {
   transport.seek(0);
   paintTransport();
@@ -179,17 +181,30 @@ const snapshot = () => ({
 function draft() {
   notice.refresh();
   if (!state.data) return;
-  try {
-    if (state.dirty || state.lyricDraft)
-      sessionStorage.setItem(draftKey, JSON.stringify(snapshot()));
-    else sessionStorage.removeItem(draftKey);
-  } catch {}
+  if (!protectDraft) {
+    try {
+      if (state.dirty || state.lyricDraft)
+        sessionStorage.setItem(draftKey, JSON.stringify(snapshot()));
+      else sessionStorage.removeItem(draftKey);
+      storageFailure = false;
+    } catch {
+      if (!storageFailure)
+        say(
+          "탭에 임시 보관할 수 없어요. 닫기 전에 프로젝트 파일로 저장하세요.",
+          true,
+        );
+      storageFailure = true;
+    }
+  }
   $("saved").classList.toggle("pending", state.dirty || state.lyricDraft);
-  $("saved").title = state.lyricDraft
-    ? "가사 초안이 아직 적용되지 않았어요."
-    : state.dirty
-      ? "현재 탭에 임시 보관 중"
-      : "편집 전 또는 파일로 저장됨";
+  $("saved").title =
+    protectDraft || storageFailure
+      ? "이 탭의 임시 보관이 중단됐어요. 현재 곡을 파일로 저장해 주세요."
+      : state.lyricDraft
+        ? "가사 초안이 아직 적용되지 않았어요."
+        : state.dirty
+          ? "현재 탭에 임시 보관 중"
+          : "편집 전 또는 파일로 저장됨";
 }
 function lyricText(s) {
   if (s.lead !== "singer" && s.notes.every((n) => n.lyric === "라")) return "";
@@ -480,7 +495,7 @@ function invalidate() {
   state.token = "";
   transport.clear();
 }
-function adopt(data, opts = {}) {
+function adopt(data, opts = {}, requestedLyrics) {
   const oldPosition = transport.position;
   invalidate();
   state.data = data;
@@ -502,7 +517,11 @@ function adopt(data, opts = {}) {
   if (opts.bar != null) state.bar = clamp(opts.bar, 0, song().bars.length - 1);
   if (state.loop && state.loop.b > end()) state.loop = null;
   if (transport.loop && !state.loop) roll.loop = transport.loop = null;
-  if (opts.lyrics != null) writeLyrics(opts.lyrics, opts.draft);
+  // Do not replace a verse typed while a previous request was running.
+  const currentLyrics = $("lyrics").value;
+  if (requestedLyrics !== undefined && currentLyrics !== requestedLyrics)
+    writeLyrics(currentLyrics, currentLyrics !== lyricText(song()));
+  else if (opts.lyrics != null) writeLyrics(opts.lyrics, opts.draft);
   else if (!state.lyricDraft || opts.replaceLyrics)
     writeLyrics(lyricText(song()), false);
   state.dirty = opts.dirty !== false;
@@ -531,7 +550,7 @@ async function edit(action, make, options = {}) {
     state.undo.push(before);
     if (state.undo.length > 64) state.undo.shift();
     state.redo = [];
-    adopt(data, { selected: state.selected, ...options });
+    adopt(data, { selected: state.selected, ...options }, before.lyrics);
   });
 }
 function change(mutate, options = {}) {
@@ -556,10 +575,11 @@ function history(back) {
       : [state.redo, state.undo];
     if (!from.length) return;
     const item = from.at(-1);
+    const lyrics = $("lyrics").value;
     const data = await api("edit/validate", { song: item.song });
     to.push(snapshot());
     from.pop();
-    adopt(data, { ...item, reveal: true });
+    adopt(data, { ...item, reveal: true }, lyrics);
   }).catch(fail);
 }
 function addNote(at, pitch = 64) {
@@ -776,22 +796,25 @@ function mixer() {
       const el = node("div", undefined, "fader");
       el.style.setProperty("--accent", shades[id]);
       const val = node("output");
-      const set = (key, value) => {
-        if (song().mix[id][key] === value) return;
-        remember();
-        state.data.song = {
-          ...song(),
-          mix: { ...song().mix, [id]: { ...song().mix[id], [key]: value } },
-        };
-        state.dirty = true;
-        $("undo").disabled = false;
-        $("redo").disabled = true;
-        transport.sync(state.data);
-        draft();
-        mixer();
-      };
-      const m = button("M", () => set("mute", !song().mix[id].mute), "");
-      const solo = button("S", () => set("solo", !song().mix[id].solo), "");
+      const set = (key, level) =>
+        enqueue(() => {
+          if (!song().mix[id]) return;
+          const value = level ?? !song().mix[id][key];
+          if (song().mix[id][key] === value) return;
+          remember();
+          state.data.song = {
+            ...song(),
+            mix: { ...song().mix, [id]: { ...song().mix[id], [key]: value } },
+          };
+          state.dirty = true;
+          $("undo").disabled = false;
+          $("redo").disabled = true;
+          transport.sync(state.data);
+          draft();
+          mixer();
+        }).catch(fail);
+      const m = button("M", () => set("mute"), "");
+      const solo = button("S", () => set("solo"), "");
       m.title = title + " 음소거";
       solo.title = title + " 솔로";
       m.setAttribute("aria-label", m.title);
@@ -1142,15 +1165,20 @@ function acoustics() {
 }
 function replaceSong(action, request, options = {}) {
   return enqueue(async () => {
+    const lyrics = $("lyrics").value;
     const data = await api("edit/" + action, request);
     if (state.data) remember();
-    adopt(data, {
-      dirty: true,
-      reset: true,
-      selected: 0,
-      replaceLyrics: true,
-      ...options,
-    });
+    adopt(
+      data,
+      {
+        dirty: true,
+        reset: true,
+        selected: 0,
+        replaceLyrics: true,
+        ...options,
+      },
+      lyrics,
+    );
   });
 }
 function gallery() {
@@ -1502,12 +1530,14 @@ function wire() {
   };
   $("title").onchange = (e) => {
     const value = e.target.value.trim() || "제목 없는 곡";
-    if (value === song().title) return;
-    remember();
-    state.data.song = { ...song(), title: value };
-    transport.sync(state.data);
-    state.dirty = true;
-    renderState();
+    enqueue(() => {
+      if (value === song().title) return;
+      remember();
+      state.data.song = { ...song(), title: value };
+      transport.sync(state.data);
+      state.dirty = true;
+      renderState();
+    }).catch(fail);
   };
   $("tempo").onchange = (e) => {
     const tempo = e.target.valueAsNumber;
@@ -1594,7 +1624,7 @@ function wire() {
     const value = e.target.checked;
     change((s) => (s.harmony = value));
   };
-  $("resetMix").onclick = resetMix;
+  $("resetMix").onclick = () => enqueue(resetMix).catch(fail);
   const lyrics = $("lyrics");
   lyrics.oninput = () => {
     state.lyricDraft = lyrics.value !== lyricText(song());
@@ -1780,11 +1810,11 @@ async function start() {
   try {
     if (location.hash === "#take") {
       const input = JSON.parse(sessionStorage.getItem("sori-take"));
-      sessionStorage.removeItem("sori-take");
-      window.history.replaceState(null, "", location.pathname);
       const hum = input?.score?.version === "sorieum-hum-1";
       first = await api(hum ? "edit/hum" : "edit/take", input || {});
       options.dirty = true;
+      sessionStorage.removeItem("sori-take");
+      window.history.replaceState(null, "", location.pathname);
       say(
         hum
           ? "허밍 선율과 국악기를 16분음표에 맞췄어요. 합성하면 실제 악기 소리를 들을 수 있어요."
@@ -1799,7 +1829,15 @@ async function start() {
       }
     }
   } catch (e) {
-    fail(e);
+    // The fallback example may be used and exported, but must never erase
+    // the original draft or a pending transfer when validation fails.
+    protectDraft = true;
+    fail(
+      new Error(
+        e.message +
+          " · 임시 보관을 멈췄어요. 복구하려면 새로고침하고, 새 편집은 파일로 저장하세요.",
+      ),
+    );
   }
   adopt(first, options);
   $("desk").inert = $("top").inert = $("transport").inert = false;
