@@ -82,14 +82,20 @@ const note = (start, duration, pitch = 65) => ({
 
 test("closest gap uses its start, preserves ties and ignores gaps shorter than 60 ms", () => {
   const score = { duration: 459, notes: [note(100, 100), note(300, 100)] };
-  assert.deepEqual(closestGap(score, 100), { j: 0, start: 0, end: 100 });
-  assert.deepEqual(closestGap(score, 430), { j: 1, start: 200, end: 300 });
-  assert.equal(insertNote(score, 0, 430), 1);
+  assert.deepEqual(closestGap(score, 0.1), { j: 0, start: 0, end: 100 });
+  assert.deepEqual(closestGap(score, 0.43), { j: 1, start: 200, end: 300 });
+  assert.equal(insertNote(score, 0, 0.43), 1);
   assert.deepEqual(intervalFor(score, 1), [200, 300]);
   assert.equal(score.notes[1].start, 240);
   assert.equal(score.notes[1].duration, 60);
-  assert.equal(insertNote(score, 1, 2), 0);
-  assert.equal(closestGap(score, 0), null);
+  assert.equal(insertNote(score, 1, 0.002), 0);
+  assert.equal(closestGap(score, 0.0), null);
+});
+
+test("insertion rounds the player clock directly to the existing 10 ms grid", () => {
+  const score = { duration: 800, notes: [note(500, 300)] };
+  assert.equal(insertNote(score, 0, 0.145), 0);
+  assert.equal(score.notes[0].start, 140);
 });
 
 test("trim preserves pickup and tail, cropping interpolates dynamics and bounds pitch", () => {
@@ -107,7 +113,7 @@ test("trim preserves pickup and tail, cropping interpolates dynamics and bounds 
 
 test("split uses the midpoint near either edge, join retains the bend and final level", () => {
   const score = { duration: 800, notes: [note(100, 401)] };
-  assert.equal(splitNote(score, 0, 105), 1);
+  assert.equal(splitNote(score, 0, 0.105), 1);
   assert.deepEqual(
     score.notes.map((n) => [n.start, n.duration]),
     [
@@ -124,9 +130,9 @@ test("split uses the midpoint near either edge, join retains the bend and final 
   assert.equal(score.notes[0].levels.at(-1), 70);
   assert.equal(removeNote(score, 0), 0);
   assert.equal(score.notes.length, 1);
-  assert.equal(splitNote(score, 0, 150), 1);
+  assert.equal(splitNote(score, 0, 0.15), 1);
   assert.equal(score.notes[0].duration, 50);
-  assert.equal(splitNote(score, 0, 125), 0);
+  assert.equal(splitNote(score, 0, 0.125), 0);
   assert.equal(removeNote(score, 1), 0);
 });
 
@@ -136,8 +142,8 @@ test("a full score rejects both insertion and splitting", () => {
     notes: Array.from({ length: 240 }, (_, i) => note(i * 110, 100)),
   };
   const old = structuredClone(score);
-  assert.equal(insertNote(score, 0, 29800), null);
-  assert.equal(splitNote(score, 0, 50), 0);
+  assert.equal(insertNote(score, 0, 29.8), null);
+  assert.equal(splitNote(score, 0, 0.05), 0);
   assert.deepEqual(score, old);
 });
 

@@ -95,7 +95,7 @@ python cli.py --wav take.wav --mode melody --style air --bpm 96 --parts guitar p
 python cli.py --help
 ```
 
-명령줄에서는 PCM 16비트 WAV(모노·스테레오, 8~96 kHz, 12 MiB 이내)를 받습니다. `--parts`에 `source`를 지정하지 않은 위 두 번째 명령은 반주만 내보냅니다. 기본 조합은 원음·기타·첼로·드럼입니다. 기존 출력 파일은 덮어쓰지 않습니다.
+명령줄에서는 PCM 16비트 WAV(모노·스테레오, 8~96 kHz, 12 MiB 이내)를 받습니다. `--parts`에 `source`를 지정하지 않은 위 두 번째 명령은 반주만 내보냅니다. 기본 조합은 원음·기타·첼로·드럼입니다. 기존 출력 파일은 덮어쓰지 않습니다. 파일을 쓰다가 오류가 나면 불완전한 ZIP이 최종 이름으로 남지 않습니다. 허밍과 작곡 명령에서도 `--force`를 명시한 경우에만 완성된 파일로 교체합니다. 기본 저장에는 하드 링크를 지원하는 파일 시스템이 필요합니다.
 
 ZIP의 `settings.json`에 있는 `practice`는 첫 음표 시각과 준비 박자, 반주 시작 위치를 WAV 프레임과 MIDI 틱으로 기록합니다. 연습 파일이 없으면 null입니다. 압축을 풀고 그 폴더에서 `sha256sum -c SHA256SUMS.txt`를 실행하면 파일별 손상 여부를 확인할 수 있습니다. ZIP에는 믹서에서 켜 둔 원음이 포함되므로 연습용 반주만 공유하려면 `practice` 안의 파일만 고르세요.
 
@@ -112,6 +112,8 @@ ZIP의 `settings.json`에 있는 `practice`는 첫 음표 시각과 준비 박�
 
 ```sh
 python -m unittest discover -s tests
+# 서버 없이 음표 편집, 가사, 실행 취소, 합성 취소를 검사하려면
+node --test tests/editor.test.mjs
 npm ci
 npx playwright install chromium
 # 별도 터미널에서 python app.py 실행 후

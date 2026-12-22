@@ -555,7 +555,7 @@ function fields() {
   $("next").disabled = $("join").disabled = index >= score.notes.length - 1;
   $("remove").disabled = score.notes.length <= 1;
   $("split").disabled = !canSplit(score, index);
-  $("insert").disabled = !closestGap(score, player.at * 1000);
+  $("insert").disabled = !closestGap(score, player.at);
   $("pitch").value = n.pitch;
   $("velocity").value = n.velocity;
   $("style").value = n.style;
@@ -696,14 +696,14 @@ for (const id of ["pitch", "style", "onset", "length", "velocity"]) {
 }
 $("insert").onclick = () =>
   change(() => {
-    const inserted = insertNote(score, index, player.at * 1000);
+    const inserted = insertNote(score, index, player.at);
     if (inserted === null) return;
     index = inserted;
     restartEdit();
   });
 $("remove").onclick = () => change(() => (index = removeNote(score, index)));
 $("split").onclick = () =>
-  change(() => (index = splitNote(score, index, player.at * 1000)));
+  change(() => (index = splitNote(score, index, player.at)));
 $("join").onclick = () => change(() => joinNote(score, index));
 $("undo").onclick = () => revert(true);
 $("redo").onclick = () => revert(false);

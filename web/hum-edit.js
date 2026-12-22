@@ -1,4 +1,4 @@
-// All positions here are milliseconds. The editor owns the score and its
+// Notes use milliseconds and the playhead uses seconds. The editor owns its
 // history. Each command mutates just the notes of the active score.
 import { clamp } from "./hum-player.js";
 
@@ -46,7 +46,8 @@ export function crop(n, start, duration, shiftPitch = 0) {
 
 // Prefer the start closest to the playhead. Equal distances keep the
 // earlier gap, as in the original stable sort, without allocating a list.
-export function closestGap(score, atMs) {
+export function closestGap(score, seconds) {
+  const atMs = seconds * 1000;
   if (score.notes.length >= MAX_NOTES) return null;
   let start = 0,
     nearest = null,
@@ -64,11 +65,11 @@ export function closestGap(score, atMs) {
   return nearest;
 }
 
-export function insertNote(score, index, atMs) {
-  const gap = closestGap(score, atMs);
+export function insertNote(score, index, seconds) {
+  const gap = closestGap(score, seconds);
   if (!gap) return null;
   const { j, start, end } = gap;
-  const at = clamp(Math.round(atMs / 10) * 10, start, end - MIN_INSERT);
+  const at = clamp(Math.round(seconds * 100) * 10, start, end - MIN_INSERT);
   score.notes.splice(j, 0, {
     pitch: score.notes[index].pitch,
     start: at,
@@ -93,10 +94,10 @@ export function canSplit(score, index) {
   return score.notes[index].duration >= 100 && score.notes.length < MAX_NOTES;
 }
 
-export function splitNote(score, index, atMs) {
+export function splitNote(score, index, seconds) {
   if (!canSplit(score, index)) return index;
   const n = score.notes[index];
-  const dt = Math.round(atMs) - n.start;
+  const dt = Math.round(seconds * 1000) - n.start;
   const length =
     dt >= 50 && dt <= n.duration - 50 ? dt : Math.round(n.duration / 2);
   score.notes.splice(
