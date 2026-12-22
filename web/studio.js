@@ -1,3 +1,5 @@
+import { EditHistory, EditQueue } from "./edit-history.js";
+import { StudioSession } from "./studio-session.js";
 import {
   saveFile,
   notices,
@@ -12,6 +14,12 @@ import {
   tile,
 } from "./ui.js";
 import { Roll, clamp, keys, pitchName, sections, shades } from "./roll.js";
+import {
+  lyricText,
+  exampleVerse,
+  syllables,
+  lyricsAfterEdit,
+} from "./studio-lyrics.js";
 import { Player } from "./player.js";
 import { partNotes, editPatch, patchBar, rollData } from "./parts.js";
 
@@ -22,8 +30,6 @@ const state = {
   bar: 0,
   dirty: false,
   locked: false,
-  undo: [],
-  redo: [],
   token: "",
   running: null,
   loop: null,
@@ -50,9 +56,9 @@ const fieldIds = [
   "slide",
 ];
 const sliders = ["velocity", "vibrato", "slide"];
-const draftKey = "sori-studio-tab";
-let protectDraft = false;
-let storageFailure = false;
+const session = new StudioSession();
+const edits = new EditHistory(64);
+const queue = new EditQueue();
 const transport = new Player(showTime, () => {
   transport.seek(0);
   paintTransport();
@@ -181,86 +187,27 @@ const snapshot = () => ({
 function draft() {
   notice.refresh();
   if (!state.data) return;
-  if (!protectDraft) {
-    try {
-      if (state.dirty || state.lyricDraft)
-        sessionStorage.setItem(draftKey, JSON.stringify(snapshot()));
-      else sessionStorage.removeItem(draftKey);
-      storageFailure = false;
-    } catch {
-      if (!storageFailure)
-        say(
-          "탭에 임시 보관할 수 없어요. 닫기 전에 프로젝트 파일로 저장하세요.",
-          true,
-        );
-      storageFailure = true;
-    }
-  }
+  session.update(state.dirty || state.lyricDraft ? snapshot() : null, (text) =>
+    say(text, true),
+  );
   $("saved").classList.toggle("pending", state.dirty || state.lyricDraft);
-  $("saved").title =
-    protectDraft || storageFailure
-      ? "이 탭의 임시 보관이 중단됐어요. 현재 곡을 파일로 저장해 주세요."
-      : state.lyricDraft
-        ? "가사 초안이 아직 적용되지 않았어요."
-        : state.dirty
-          ? "현재 탭에 임시 보관 중"
-          : "편집 전 또는 파일로 저장됨";
+  $("saved").title = session.unavailable
+    ? "이 탭의 임시 보관이 중단됐어요. 현재 곡을 파일로 저장해 주세요."
+    : state.lyricDraft
+      ? "가사 초안이 아직 적용되지 않았어요."
+      : state.dirty
+        ? "현재 탭에 임시 보관 중"
+        : "편집 전 또는 파일로 저장됨";
 }
-function lyricText(s) {
-  if (s.lead !== "singer" && s.notes.every((n) => n.lyric === "라")) return "";
-  const lines = [];
-  let prev,
-    section = "",
-    start = 0;
-  for (const n of s.notes) {
-    const b = s.bars[Math.floor(n.at / (s.meter * 4))];
-    if (
-      b.section !== section ||
-      !prev ||
-      n.at > prev.at + prev.length ||
-      (n.word && n.at - start >= s.meter * 8)
-    ) {
-      if (
-        b.section !== section &&
-        ["verse", "lift", "chorus", "bridge"].includes(b.section)
-      )
-        lines.push("[" + sections[b.section] + "]");
-      lines.push("");
-      start = n.at;
-    }
-    lines[lines.length - 1] += (n.word && lines.at(-1) ? " " : "") + n.lyric;
-    prev = n;
-    section = b.section;
-  }
-  return lines.join("\n");
-}
-// Examples are opt-in drafts. Never replace a lyric the user has started.
-const exampleVerses = new Map([
-  [
-    "바람길",
-    [
-      37,
-      "바람아 내 맘을 전해\n언덕 너머 너의 창가에\n작은 노래 불어오면\n우리 다시 만나자",
-    ],
-  ],
-  ["잔물결", [15, "하얀 달이 뜨면\n물결을 건너와"]],
-  [
-    "봄마중",
-    [31, "꽃피는 봄이 오면\n나비야 날아라\n따스한 햇살 따라\n우리도 나가자"],
-  ],
-]);
 function verseForTune() {
-  if (
-    state.info?.patches?.[song().lead]?.bus !== "gugak" ||
-    $("lyrics").value.trim()
-  )
-    return "";
-  const draft = exampleVerses.get(song().title);
-  return draft?.[0] === song().notes.length ? draft[1] : "";
+  return exampleVerse(
+    song(),
+    state.info?.patches?.[song().lead]?.bus === "gugak",
+    $("lyrics").value,
+  );
 }
 function countLyrics() {
-  const t = $("lyrics").value.replace(/\[[^\]]*\]/g, "");
-  const count = (t.match(/[가-힣+]/gu) || []).length;
+  const count = syllables($("lyrics").value);
   $("count").textContent = `${count}자 · ${song().notes.length}음`;
   const korean = state.info?.patches?.[song().lead]?.bus === "gugak";
   const draftAvailable = Boolean(verseForTune());
@@ -466,8 +413,8 @@ function renderState(reset = false) {
   $("bar").title = `${state.bar + 1}마디의 코드와 구성 편집`;
   $("variation").lastChild.textContent = "변주 " + (state.variation + 1);
   $("sound").lastChild.textContent = "잔향 " + s.space;
-  $("undo").disabled = !state.undo.length;
-  $("redo").disabled = !state.redo.length;
+  $("undo").disabled = !edits.canUndo;
+  $("redo").disabled = !edits.canRedo;
   $("engine").lastElementChild.textContent =
     state.info.orchestra && state.info.singer
       ? "로컬 음원 준비됨"
@@ -517,39 +464,25 @@ function adopt(data, opts = {}, requestedLyrics) {
   if (opts.bar != null) state.bar = clamp(opts.bar, 0, song().bars.length - 1);
   if (state.loop && state.loop.b > end()) state.loop = null;
   if (transport.loop && !state.loop) roll.loop = transport.loop = null;
-  // Do not replace a verse typed while a previous request was running.
-  const currentLyrics = $("lyrics").value;
-  if (requestedLyrics !== undefined && currentLyrics !== requestedLyrics)
-    writeLyrics(currentLyrics, currentLyrics !== lyricText(song()));
-  else if (opts.lyrics != null) writeLyrics(opts.lyrics, opts.draft);
-  else if (!state.lyricDraft || opts.replaceLyrics)
-    writeLyrics(lyricText(song()), false);
+  const lyrics = lyricsAfterEdit(
+    song(),
+    $("lyrics").value,
+    state.lyricDraft,
+    requestedLyrics,
+    opts,
+  );
+  if (lyrics) writeLyrics(lyrics.text, lyrics.draft);
   state.dirty = opts.dirty !== false;
   renderState(!!opts.reset);
   if (opts.reveal) roll.reveal(state.selected);
 }
-function remember() {
-  state.undo.push(snapshot());
-  if (state.undo.length > 64) state.undo.shift();
-  state.redo = [];
-}
-// Serialize rapid keystrokes so validations returning out of order cannot
-// overwrite newer edits. No network request leaves the loopback server.
-let pending = Promise.resolve();
-function enqueue(task) {
-  const result = pending.then(task);
-  pending = result.catch(() => {});
-  return result;
-}
 async function edit(action, make, options = {}) {
-  return enqueue(async () => {
+  return queue.run(async () => {
     if (state.locked) throw Error("합성이나 저장을 마친 뒤 편집해 주세요.");
     const before = snapshot();
     const payload = make();
     const data = await api("edit/" + action, payload);
-    state.undo.push(before);
-    if (state.undo.length > 64) state.undo.shift();
-    state.redo = [];
+    edits.remember(before);
     adopt(data, { selected: state.selected, ...options }, before.lyrics);
   });
 }
@@ -568,19 +501,17 @@ function change(mutate, options = {}) {
   });
 }
 function history(back) {
-  enqueue(async () => {
-    if (state.locked) return;
-    const [from, to] = back
-      ? [state.undo, state.redo]
-      : [state.redo, state.undo];
-    if (!from.length) return;
-    const item = from.at(-1);
-    const lyrics = $("lyrics").value;
-    const data = await api("edit/validate", { song: item.song });
-    to.push(snapshot());
-    from.pop();
-    adopt(data, { ...item, reveal: true }, lyrics);
-  }).catch(fail);
+  queue
+    .run(async () => {
+      if (state.locked) return;
+      const item = edits.peek(back);
+      if (!item) return;
+      const lyrics = $("lyrics").value;
+      const data = await api("edit/validate", { song: item.song });
+      if (!edits.move(back, snapshot(), item)) return;
+      adopt(data, { ...item, reveal: true }, lyrics);
+    })
+    .catch(fail);
 }
 function addNote(at, pitch = 64) {
   if (!lead()) {
@@ -720,7 +651,7 @@ function jump(at, reveal = false) {
   roll.invalidate();
 }
 async function toggle() {
-  await pending;
+  await queue.settle();
   if (transport.running) transport.pause();
   else if (song().notes.length) {
     await transport.open();
@@ -797,22 +728,24 @@ function mixer() {
       el.style.setProperty("--accent", shades[id]);
       const val = node("output");
       const set = (key, level) =>
-        enqueue(() => {
-          if (!song().mix[id]) return;
-          const value = level ?? !song().mix[id][key];
-          if (song().mix[id][key] === value) return;
-          remember();
-          state.data.song = {
-            ...song(),
-            mix: { ...song().mix, [id]: { ...song().mix[id], [key]: value } },
-          };
-          state.dirty = true;
-          $("undo").disabled = false;
-          $("redo").disabled = true;
-          transport.sync(state.data);
-          draft();
-          mixer();
-        }).catch(fail);
+        queue
+          .run(() => {
+            if (!song().mix[id]) return;
+            const value = level ?? !song().mix[id][key];
+            if (song().mix[id][key] === value) return;
+            edits.remember(snapshot());
+            state.data.song = {
+              ...song(),
+              mix: { ...song().mix, [id]: { ...song().mix[id], [key]: value } },
+            };
+            state.dirty = true;
+            $("undo").disabled = false;
+            $("redo").disabled = true;
+            transport.sync(state.data);
+            draft();
+            mixer();
+          })
+          .catch(fail);
       const m = button("M", () => set("mute"), "");
       const solo = button("S", () => set("solo"), "");
       m.title = title + " 음소거";
@@ -868,7 +801,7 @@ function mixer() {
   }
 }
 function resetMix() {
-  remember();
+  edits.remember(snapshot());
   state.data.song = {
     ...song(),
     mix: Object.fromEntries(
@@ -915,7 +848,7 @@ async function synthesize() {
     return;
   }
   const context = transport.open();
-  await pending;
+  await queue.settle();
   const active = (state.running = {
     token: null,
     net: new AbortController(),
@@ -1164,10 +1097,10 @@ function acoustics() {
   ]);
 }
 function replaceSong(action, request, options = {}) {
-  return enqueue(async () => {
+  return queue.run(async () => {
     const lyrics = $("lyrics").value;
     const data = await api("edit/" + action, request);
-    if (state.data) remember();
+    if (state.data) edits.remember(snapshot());
     adopt(
       data,
       {
@@ -1268,7 +1201,7 @@ async function importFile(file) {
   }
 }
 async function save(kind) {
-  await pending;
+  await queue.settle();
   if (state.locked) return;
   if (state.lyricDraft)
     throw Error(
@@ -1530,14 +1463,16 @@ function wire() {
   };
   $("title").onchange = (e) => {
     const value = e.target.value.trim() || "제목 없는 곡";
-    enqueue(() => {
-      if (value === song().title) return;
-      remember();
-      state.data.song = { ...song(), title: value };
-      transport.sync(state.data);
-      state.dirty = true;
-      renderState();
-    }).catch(fail);
+    queue
+      .run(() => {
+        if (value === song().title) return;
+        edits.remember(snapshot());
+        state.data.song = { ...song(), title: value };
+        transport.sync(state.data);
+        state.dirty = true;
+        renderState();
+      })
+      .catch(fail);
   };
   $("tempo").onchange = (e) => {
     const tempo = e.target.valueAsNumber;
@@ -1624,7 +1559,7 @@ function wire() {
     const value = e.target.checked;
     change((s) => (s.harmony = value));
   };
-  $("resetMix").onclick = () => enqueue(resetMix).catch(fail);
+  $("resetMix").onclick = () => queue.run(resetMix).catch(fail);
   const lyrics = $("lyrics");
   lyrics.oninput = () => {
     state.lyricDraft = lyrics.value !== lyricText(song());
@@ -1808,30 +1743,15 @@ async function start() {
   let first = defaultSong;
   let options = { dirty: false, reset: true };
   try {
-    if (location.hash === "#take") {
-      const input = JSON.parse(sessionStorage.getItem("sori-take"));
-      const hum = input?.score?.version === "sorieum-hum-1";
-      first = await api(hum ? "edit/hum" : "edit/take", input || {});
-      options.dirty = true;
-      sessionStorage.removeItem("sori-take");
-      window.history.replaceState(null, "", location.pathname);
-      say(
-        hum
-          ? "허밍 선율과 국악기를 16분음표에 맞췄어요. 합성하면 실제 악기 소리를 들을 수 있어요."
-          : "녹음실의 선율을 가져왔어요. 주선율을 바꾸거나 가사를 붙여 보세요.",
-      );
-    } else {
-      const item = JSON.parse(sessionStorage.getItem(draftKey));
-      if (item?.song) {
-        first = await api("edit/validate", { song: item.song });
-        options = { ...options, ...item, dirty: true };
-        say("이 탭에서 작업하던 곡을 복구했어요.");
-      }
+    const saved = await session.restore(location.hash === "#take", api);
+    if (saved) {
+      first = saved.data;
+      options = saved.options;
+      say(saved.message);
     }
   } catch (e) {
     // The fallback example may be used and exported, but must never erase
     // the original draft or a pending transfer when validation fails.
-    protectDraft = true;
     fail(
       new Error(
         e.message +

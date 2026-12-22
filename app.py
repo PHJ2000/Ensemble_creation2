@@ -28,10 +28,14 @@ from studio.service import api as studio_api
 
 BASE = Path(__file__).resolve().parent / "web"
 FILES = {
+    "edit-history.js",
+    "studio-session.js",
+    "studio-lyrics.js",
     "hum-live.js",
     "hum-mic.js",
     "hum-capture.js",
     "hum-roll.js",
+    "hum-edit.js",
     "hum-player.js",
     "hum.js",
     "hum.css",

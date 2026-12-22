@@ -1,3 +1,5 @@
+import { EditHistory } from "./edit-history.js";
+import { openStudio } from "./studio-session.js";
 import { saveFile, notices, $, all, press, icon, node, button } from "./ui.js";
 for (const el of all("[data-icon]")) {
   icon(el, el.dataset.icon);
@@ -6,6 +8,7 @@ for (const el of all("[data-icon]")) {
 }
 import {
   Transport,
+  Preview,
   request,
   time,
   clamp,
@@ -13,7 +16,18 @@ import {
   readFile,
   drawEnvelope,
 } from "./hum-player.js";
-import { Ribbon, crop } from "./hum-roll.js";
+import { Ribbon } from "./hum-roll.js";
+import {
+  trimBounds,
+  intervalFor,
+  crop,
+  closestGap,
+  insertNote,
+  removeNote,
+  canSplit,
+  splitNote,
+  joinNote,
+} from "./hum-edit.js";
 import { Microphone } from "./hum-mic.js";
 
 const codes = {
@@ -77,18 +91,15 @@ const validNumber = (id, min, max, mul = 1) => {
   if (!Number.isFinite(v)) throw Error("값을 숫자로 입력해 주세요.");
   return clamp(Math.round(v * mul), min, max);
 };
+const edits = new EditHistory(60);
 let source = null,
   score = null,
   index = 0,
   meta = null,
   saved = "",
-  undo = [],
-  redo = [],
   clipped = false;
+const preview = new Preview();
 let loadToken = 0,
-  playToken = 0,
-  scheduled = null,
-  renderAbort = null,
   pendingPlay = false;
 let lock = false;
 let wasPlaying = false;
@@ -108,20 +119,13 @@ function reflectTitle() {
   document.title = score ? score.title + " · 소리이음" : "소리이음 · 허밍 연주";
   $("dirty").hidden = !dirty();
   if (score) $("editorTitle").textContent = score.title + " · 허밍 연주 편집";
-  $("undo").disabled = !undo.length;
-  $("redo").disabled = !redo.length;
+  $("undo").disabled = !edits.canUndo;
+  $("redo").disabled = !edits.canRedo;
 }
 // Recordings are immutable. A history entry holds a shared reference, never
 // a fresh copy of the recording or its encoded bytes on every note edit.
 function snapshot() {
   return { score: copy(score), index, source };
-}
-function trimBounds() {
-  const first = score.notes[0],
-    last = score.notes.at(-1);
-  const a = Math.max(0, first.start - 140);
-  const b = Math.min(score.duration, last.start + last.duration + 180);
-  return [a, b, score.duration - b + a];
 }
 function resetClock() {
   pendingPlay = player.active || pendingPlay;
@@ -137,7 +141,7 @@ function resetClock() {
 }
 $("tighten").onclick = () =>
   change(() => {
-    const [a, b, savedMs] = trimBounds();
+    const [a, b, savedMs] = trimBounds(score);
     if (savedMs < 160) return;
     if (source) {
       const sample = (ms) => Math.round((ms * Sori.rate) / 1000);
@@ -152,11 +156,6 @@ $("tighten").onclick = () =>
         "초 줄였어요. 실행 취소로 원래 길이를 복원할 수 있어요.",
     );
   });
-function remember(previous) {
-  undo.push(previous);
-  if (undo.length > 60) undo.shift();
-  redo = [];
-}
 function change(action, sound = true) {
   if (!score || lock) return;
   const before = snapshot();
@@ -166,9 +165,9 @@ function change(action, sound = true) {
       paint();
       return;
     }
-    remember(before);
     if (sound) rebuild();
     else player.updateMix(score.mix);
+    edits.remember(before);
   } catch (e) {
     score = before.score;
     index = before.index;
@@ -177,10 +176,9 @@ function change(action, sound = true) {
   }
   paint();
 }
-function revert(history, opposite) {
-  if (!history.length || lock) return;
-  opposite.push(snapshot());
-  const previous = history.pop();
+function revert(back) {
+  if (!edits.peek(back) || lock) return;
+  const previous = edits.move(back, snapshot());
   const resized = score.duration !== previous.score.duration;
   score = previous.score;
   index = previous.index;
@@ -217,14 +215,11 @@ const mic = new Microphone((raw) => {
 
 function forget() {
   ++loadToken;
-  ++playToken;
-  clearTimeout(scheduled);
-  renderAbort?.abort();
+  preview.cancel();
   player.clear();
   ribbon.clear();
-  score = meta = source = renderAbort = null;
-  undo = [];
-  redo = [];
+  score = meta = source = null;
+  edits.clear();
   saved = "";
   pendingPlay = false;
   $("work").hidden = true;
@@ -235,46 +230,42 @@ function forget() {
   reflectTitle();
   window.scrollTo(0, 0);
 }
+function loadPreview(bytes) {
+  meta = player.load(bytes, source, score.mix);
+  $("end").textContent = time(player.length);
+  $("seek").max = Math.round(player.length * 1000);
+  $("seek").value = Math.round(player.at * 1000);
+  $("status").textContent = "";
+  $("play").disabled = $("hear").disabled = false;
+  $("by").textContent = meta.credit;
+  if ($("deliver").open) formatInfo();
+  paint(false);
+  const needPlay = pendingPlay;
+  pendingPlay = false;
+  if (needPlay && !lock && !document.querySelector("dialog[open]"))
+    player.begin();
+}
+function previewError(error) {
+  $("status").textContent = "다시 재생해 주세요";
+  $("play").disabled = false;
+  pendingPlay = false;
+  fail(error);
+}
+async function renderPreview(signal) {
+  const response = await request("play", { score }, signal, 3);
+  return response.arrayBuffer();
+}
 function rebuild(immediate = false) {
-  clearTimeout(scheduled);
   pendingPlay = player.active || pendingPlay;
   player.pause();
   player.rendered = null;
-  renderAbort?.abort();
   meta = null;
-  const token = ++playToken;
   $("status").textContent = "연주 준비 중";
   $("play").disabled = $("hear").disabled = true;
-  scheduled = setTimeout(
-    async () => {
-      const abort = (renderAbort = new AbortController());
-      try {
-        const response = await request("play", { score }, abort.signal, 3);
-        const bytes = await response.arrayBuffer();
-        if (token !== playToken) return;
-        meta = player.load(bytes, source, score.mix);
-        $("end").textContent = time(player.length);
-        $("seek").max = Math.round(player.length * 1000);
-        $("seek").value = Math.round(player.at * 1000);
-        $("status").textContent = "";
-        $("play").disabled = $("hear").disabled = false;
-        $("by").textContent = meta.credit;
-        if ($("deliver").open) formatInfo();
-        paint(false);
-        const needPlay = pendingPlay;
-        pendingPlay = false;
-        if (needPlay && !lock && !document.querySelector("dialog[open]"))
-          player.begin();
-      } catch (e) {
-        if (token !== playToken) return;
-        $("status").textContent = "다시 재생해 주세요";
-        $("play").disabled = false;
-        pendingPlay = false;
-        fail(e);
-      } finally {
-        if (token === playToken) renderAbort = null;
-      }
-    },
+  preview.schedule(
+    renderPreview,
+    loadPreview,
+    previewError,
     immediate ? 0 : 135,
   );
 }
@@ -550,28 +541,6 @@ function addDevices() {
     $("instruments").append(b);
   }
 }
-function intervalFor(i) {
-  const n = score.notes;
-  return [
-    i ? n[i - 1].start + n[i - 1].duration : 0,
-    n[i + 1]?.start ?? score.duration,
-  ];
-}
-function gaps() {
-  let start = 0;
-  const sections = [];
-  for (let j = 0; j <= score.notes.length; j++) {
-    const n = score.notes[j],
-      end = n?.start ?? score.duration;
-    if (end - start >= 60) sections.push({ start, end, j });
-    if (n) start = n.start + n.duration;
-  }
-  return sections.sort(
-    (a, b) =>
-      Math.abs(a.start - player.at * 1000) -
-      Math.abs(b.start - player.at * 1000),
-  );
-}
 function select(i) {
   if (!score) return;
   index = clamp(i, 0, score.notes.length - 1);
@@ -580,13 +549,13 @@ function select(i) {
 }
 function fields() {
   const n = score.notes[index];
-  const [start, end] = intervalFor(index);
+  const [start, end] = intervalFor(score, index);
   $("which").textContent = index + 1 + " / " + score.notes.length;
   $("prev").disabled = index === 0;
   $("next").disabled = $("join").disabled = index >= score.notes.length - 1;
   $("remove").disabled = score.notes.length <= 1;
-  $("split").disabled = n.duration < 100 || score.notes.length >= 240;
-  $("insert").disabled = !gaps().length || score.notes.length >= 240;
+  $("split").disabled = !canSplit(score, index);
+  $("insert").disabled = !closestGap(score, player.at * 1000);
   $("pitch").value = n.pitch;
   $("velocity").value = n.velocity;
   $("style").value = n.style;
@@ -639,7 +608,7 @@ function paint(refresh = true) {
   if (!score) return;
   if (refresh) {
     reflectTitle();
-    $("tighten").hidden = trimBounds()[2] < 160;
+    $("tighten").hidden = trimBounds(score)[2] < 160;
     if (document.activeElement !== $("title")) $("title").value = score.title;
     $("count").textContent = score.notes.length + "음";
     all("[data-group]").forEach((b) =>
@@ -711,7 +680,7 @@ for (const id of ["pitch", "style", "onset", "length", "velocity"]) {
   $(id).onchange = () =>
     change(() => {
       const n = score.notes[index];
-      const [low, high] = intervalFor(index);
+      const [low, high] = intervalFor(score, index);
       if (id === "pitch") n.pitch = +$("pitch").value;
       if (id === "velocity") n.velocity = validNumber("velocity", 1, 127);
       if (id === "style") n.style = $("style").value;
@@ -727,76 +696,17 @@ for (const id of ["pitch", "style", "onset", "length", "velocity"]) {
 }
 $("insert").onclick = () =>
   change(() => {
-    const gap = gaps()[0];
-    if (!gap || score.notes.length >= 240) return;
-    const { j, start, end } = gap;
-    const at = clamp(Math.round(player.at * 100) * 10, start, end - 60);
-    score.notes.splice(j, 0, {
-      pitch: score.notes[index].pitch,
-      start: at,
-      duration: Math.min(300, end - at),
-      curve: [],
-      levels: [],
-      certainty: 100,
-      velocity: 90,
-      style: "auto",
-    });
-    index = j;
+    const inserted = insertNote(score, index, player.at * 1000);
+    if (inserted === null) return;
+    index = inserted;
     restartEdit();
   });
-$("remove").onclick = () =>
-  change(() => {
-    if (score.notes.length === 1) return;
-    score.notes.splice(index, 1);
-    index = Math.min(index, score.notes.length - 1);
-  });
+$("remove").onclick = () => change(() => (index = removeNote(score, index)));
 $("split").onclick = () =>
-  change(() => {
-    const n = score.notes[index];
-    if (n.duration < 100 || score.notes.length >= 240) return;
-    const dt = Math.round(player.at * 1000) - n.start;
-    const length =
-      dt >= 50 && dt <= n.duration - 50 ? dt : Math.round(n.duration / 2);
-    score.notes.splice(
-      index,
-      1,
-      crop(n, n.start, length),
-      crop(n, n.start + length, n.duration - length),
-    );
-    index++;
-  });
-$("join").onclick = () =>
-  change(() => {
-    const n = score.notes[index],
-      next = score.notes[index + 1];
-    if (!next) return;
-    const duration = next.start + next.duration - n.start;
-    const samples = Math.min(1000, Math.ceil(duration / 30));
-    const points = Array.from(
-      { length: samples },
-      (_, i) => n.start + (duration * i) / (samples - 1),
-    );
-    const combined = (key) =>
-      points.map((at) => {
-        const note = at < next.start ? n : next;
-        const values = note[key];
-        const pos = clamp((at - note.start) / note.duration, 0, 1);
-        const v =
-          values[Math.round((values.length - 1) * pos)] ??
-          (key === "curve" ? 0 : 100);
-        return key === "curve"
-          ? clamp(v + 100 * (note.pitch - n.pitch), -200, 200)
-          : v;
-      });
-    score.notes.splice(index, 2, {
-      ...n,
-      duration,
-      curve: combined("curve"),
-      levels: combined("levels"),
-    });
-  });
-$("undo").onclick = () => revert(undo, redo);
-$("redo").onclick = () => revert(redo, undo);
+  change(() => (index = splitNote(score, index, player.at * 1000)));
+$("join").onclick = () => change(() => joinNote(score, index));
+$("undo").onclick = () => revert(true);
+$("redo").onclick = () => revert(false);
 $("title").onchange = () => {
   change(() => (score.title = $("title").value.trim() || "나의 허밍"), false);
   $("title").value = score.title;
@@ -1075,21 +985,14 @@ $("toStudio").onclick = () => {
   if (!score) return;
   pendingPlay = false;
   player.pause();
-  const data = { score };
   try {
-    sessionStorage.setItem("sori-take", JSON.stringify(data));
-    const tab = window.open("/studio#take", "_blank");
-    if (tab) tab.opener = null;
-    else message("작곡 스튜디오를 열려면 팝업을 허용해 주세요.", true);
+    if (!openStudio({ score }))
+      message("작곡 스튜디오를 열려면 팝업을 허용해 주세요.", true);
   } catch {
     message(
       "작곡 스튜디오로 보내지 못했어요. 허밍 프로젝트를 저장한 뒤 작곡 스튜디오에서 열어 주세요.",
       true,
     );
-  } finally {
-    try {
-      sessionStorage.removeItem("sori-take");
-    } catch {}
   }
 };
 window.addEventListener("beforeunload", (e) => {

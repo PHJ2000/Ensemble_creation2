@@ -56,6 +56,37 @@ export async function request(path, data, signal, retries = 0) {
   }
   return res;
 }
+// Only the most recent preview may update playback. Cancel both the
+// debounce timer and the request. Check the signal after reading the body
+// too, since a finished response can still resolve after an abort.
+export class Preview {
+  #timer;
+  #controller;
+
+  cancel() {
+    clearTimeout(this.#timer);
+    this.#controller?.abort();
+    this.#controller = null;
+  }
+
+  schedule(render, apply, fail, delay = 135) {
+    this.cancel();
+    const controller = new AbortController();
+    this.#controller = controller;
+    const { signal } = controller;
+    this.#timer = setTimeout(async () => {
+      try {
+        const bytes = await render(signal);
+        if (!signal.aborted) apply(bytes);
+      } catch (error) {
+        if (!signal.aborted) fail(error);
+      } finally {
+        if (this.#controller === controller) this.#controller = null;
+      }
+    }, delay);
+  }
+}
+
 function unpack(ctx, data) {
   const view = new DataView(data);
   const count = view.getUint32(0, true);

@@ -1,30 +1,6 @@
 import { $ } from "./ui.js";
 import { name, clamp } from "./hum-player.js";
-
-export function crop(n, start, duration, shiftPitch = 0) {
-  const left = clamp((start - n.start) / n.duration, 0, 1);
-  const right = clamp((start + duration - n.start) / n.duration, 0, 1);
-  const curve = (values) => {
-    if (!values?.length) return [];
-    const length = Math.min(1000, Math.max(2, Math.round(duration / 30)));
-    return Array.from({ length }, (_, i) => {
-      const pos =
-        (left + ((right - left) * i) / (length - 1)) * (values.length - 1);
-      const j = Math.floor(pos);
-      return Math.round(
-        values[j] + ((values[j + 1] ?? values[j]) - values[j]) * (pos - j),
-      );
-    });
-  };
-  return {
-    ...n,
-    start,
-    duration,
-    curve: curve(n.curve).map((x) => clamp(x - 100 * shiftPitch, -200, 200)),
-    levels: curve(n.levels),
-    pitch: n.pitch + shiftPitch,
-  };
-}
+import { crop, intervalFor } from "./hum-edit.js";
 
 export class Ribbon {
   constructor(select, move, seek) {
@@ -139,10 +115,7 @@ export class Ribbon {
     if (e.pointerId !== drag.pointer) return;
     const dx = Math.round((x - drag.x) / this.step / 10) * 10;
     const dy = Math.round((drag.y - y) / this.h);
-    const prev = this.score.notes[drag.ix - 1],
-      next = this.score.notes[drag.ix + 1];
-    const low = prev ? prev.start + prev.duration : 0;
-    const high = next?.start ?? this.score.duration;
+    const [low, high] = intervalFor(this.score, drag.ix);
     if (drag.length) {
       const duration = clamp(n.duration + dx, 40, high - n.start);
       drag.preview = crop(n, n.start, duration);

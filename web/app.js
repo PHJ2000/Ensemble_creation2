@@ -1,5 +1,7 @@
-"use strict";
+import { EditHistory } from "./edit-history.js";
+import { openStudio } from "./studio-session.js";
 (() => {
+  const edits = new EditHistory(40);
   const $ = (id) => document.getElementById(id);
   const make = (tag, text, cls) => {
     const el = document.createElement(tag);
@@ -87,8 +89,6 @@
     preview = null,
     urls = {},
     selected = 0,
-    undo = [],
-    redo = [],
     busy = null,
     recordState = "idle",
     warning,
@@ -228,8 +228,7 @@
     title = filename = "";
     data = project = null;
     selected = 0;
-    undo = [];
-    redo = [];
+    edits.clear();
     dirty = clipped = false;
     $("mode").value = "auto";
     $("strength").value = 45;
@@ -247,8 +246,7 @@
     title = nextTitle;
     filename = name;
     selected = 0;
-    undo = [];
-    redo = [];
+    edits.clear();
     dirty = isDirty;
     clipped = !!p.clipped;
     urls.source = URL.createObjectURL(input.blob);
@@ -363,17 +361,14 @@
     const prev = currentEdit();
     mutate(project);
     if (JSON.stringify(prev.score) !== JSON.stringify(project)) {
-      undo.push(prev);
-      if (undo.length > 40) undo.shift();
-      redo = [];
+      edits.remember(prev);
       invalidate();
     }
     paint();
   }
-  function history(from, to) {
-    if (!from.length) return;
-    to.push(currentEdit());
-    const edit = from.pop();
+  function restoreEdit(back) {
+    if (!edits.peek(back)) return;
+    const edit = edits.move(back, currentEdit());
     project = edit.score;
     selected = edit.selected;
     invalidate();
@@ -600,8 +595,8 @@
       p.notes.splice(selected, 1);
       selected = Math.min(selected, p.notes.length - 1);
     });
-  $("undo").onclick = () => history(undo, redo);
-  $("redo").onclick = () => history(redo, undo);
+  $("undo").onclick = () => restoreEdit(true);
+  $("redo").onclick = () => restoreEdit(false);
   $("tonic").replaceChildren(...pitches.map((key, i) => new Option(key, i)));
   $("pitch").replaceChildren(
     ...Array.from(
@@ -609,7 +604,7 @@
       (_, i) => new Option(pitchName(i + 36), i + 36),
     ),
   );
-  const parts = channels.map((name, i) => {
+  const parts = channels.map((name) => {
     const row = make("div", undefined, "part");
     const check = make("input"),
       level = make("input"),
@@ -672,8 +667,8 @@
       "export",
     ])
       $(id).disabled = idle;
-    $("undo").disabled = !undo.length;
-    $("redo").disabled = !redo.length;
+    $("undo").disabled = !edits.canUndo;
+    $("redo").disabled = !edits.canRedo;
     const config = project || {
       bpm: 100,
       scale: "major",
@@ -707,18 +702,9 @@
       title: textTitle().slice(0, 75),
     };
     try {
-      // A new same-origin tab receives a private sessionStorage copy. Remove
-      // the hand-off here immediately. Audio data never leaves the recorder.
-      sessionStorage.setItem("sori-take", JSON.stringify(data));
-      const tab = window.open("/studio#take", "_blank");
-      if (tab) tab.opener = null;
-      else message("failed");
+      if (!openStudio(data)) message("failed");
     } catch {
       message("failed");
-    } finally {
-      try {
-        sessionStorage.removeItem("sori-take");
-      } catch {}
     }
   };
   function localize(locale) {

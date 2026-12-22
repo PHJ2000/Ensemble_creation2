@@ -1,3 +1,6 @@
+import { sections } from "./studio-lyrics.js";
+export { sections };
+
 /** A bounded, high-DPI viewport. Never allocate a canvas the size of a whole song. */
 const $ = (id) => document.getElementById(id);
 const lo = 24,
@@ -14,15 +17,6 @@ export const shades = {
   harp: "#c698e2",
   drums: "#f69688",
   gugak: "#ecbf78",
-};
-export const sections = {
-  intro: "전주",
-  verse: "절",
-  lift: "프리코러스",
-  chorus: "후렴",
-  break: "간주",
-  bridge: "브리지",
-  outro: "마무리",
 };
 const sectionsColor = {
   intro: "#344056",
