@@ -499,3 +499,57 @@ test("a failed hum transfer can retry in this tab without a microphone recording
   assert.equal(new URL(p.url()).hash, "");
   assert.equal((await draftSong(p)).lead, "gayageum");
 });
+
+for (const writing of [false, true]) {
+  test(
+    "pending validation before synthesis " +
+      (writing ? "protects newer lyrics" : "starts only one render"),
+    async (t) => {
+      const p = await pageFor(t);
+      // This is a scheduling test. Keep it independent of installed voice banks.
+      await p.route("**/api/studio/info", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), orchestra: true, singer: true },
+        });
+      });
+      await p.reload();
+      await p.waitForSelector("#top:not([inert])");
+      let release;
+      const hold = new Promise((resolve) => {
+        release = resolve;
+      });
+      const validation = "**/api/studio/edit/validate";
+      await p.route(validation, async (r) => {
+        await hold;
+        await r.continue();
+      });
+      const renders = [];
+      await p.route("**/api/studio/render", async (r) => {
+        renders.push(r.request().postDataJSON().song.tempo);
+        await r.fulfill({ status: 409, json: { error: "검사 종료" } });
+      });
+      const tempo = Number(await p.inputValue("#tempo")) + 3;
+      const sent = p.waitForRequest(validation);
+      await value(p, "tempo", tempo);
+      await sent;
+      try {
+        await p.evaluate(() => {
+          const button = document.getElementById("render");
+          window.requests = Promise.all([button.onclick(), button.onclick()]);
+        });
+        if (writing) await p.fill("#lyrics", "추가한 가사");
+      } finally {
+        release();
+      }
+      await p.evaluate(() => window.requests);
+      assert.deepEqual(renders, writing ? [] : [tempo]);
+      if (writing) {
+        assert.equal(await p.inputValue("#lyrics"), "추가한 가사");
+        assert.match(await p.textContent("#toast"), /가사 초안/);
+      }
+      assert.equal(await p.locator("#render").isEnabled(), true);
+    },
+  );
+}

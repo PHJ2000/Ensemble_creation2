@@ -32,6 +32,7 @@ const state = {
   locked: false,
   token: "",
   running: null,
+  preparing: false,
   loop: null,
   part: "lead",
   line: [],
@@ -622,7 +623,7 @@ function paintTransport() {
       : "악기 합성";
   $("play").disabled = !song().notes.length;
   $("render").disabled =
-    !song().notes.length || !!state.running || state.locked;
+    !song().notes.length || state.preparing || !!state.running || state.locked;
   $("rendering").hidden = !state.running;
   document.querySelector(".playmode").hidden = !!state.running;
 }
@@ -831,24 +832,39 @@ function cancelRender() {
   $("cancel").disabled = true;
   $("stage").textContent = "취소 중";
 }
-async function synthesize() {
-  if (state.running || state.locked) return;
+function readyToRender() {
+  if (state.preparing || state.running || state.locked || !song().notes.length)
+    return false;
   if (state.lyricDraft) {
     say(
       "가사 초안이 있어요. 가사만 적용하거나 새로 작곡한 뒤 합성해 주세요.",
       true,
     );
-    return;
+    return false;
   }
   if (
     !state.info.orchestra ||
     (song().lead === "singer" && !state.info.singer)
   ) {
     credits();
-    return;
+    return false;
   }
-  const context = transport.open();
-  await queue.settle();
+  return true;
+}
+async function synthesize() {
+  if (!readyToRender()) return;
+  // Opening the audio context needs the click. Validation can finish later.
+  // Claim the click now and recheck the latest score and lyrics afterwards.
+  state.preparing = true;
+  $("render").disabled = true;
+  try {
+    await transport.open();
+    await queue.settle();
+  } finally {
+    state.preparing = false;
+    paintTransport();
+  }
+  if (!readyToRender()) return;
   const active = (state.running = {
     token: null,
     net: new AbortController(),
@@ -861,7 +877,6 @@ async function synthesize() {
   $("stage").textContent = "악기 준비";
   $("progress").value = 0;
   try {
-    await context;
     const { token } = await api("render", { song: song() });
     active.token = token;
     if (active.stop) {
