@@ -138,6 +138,7 @@ def build(stage, options):
         "launcher.py",
         "ubuntu.py",
         "cli.py",
+        "atomic_output.py",
         "process_audio.py",
         "g_midi.py",
         "demo.py",

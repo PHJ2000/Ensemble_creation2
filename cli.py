@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from atomic_output import write_output
 from demo import example
 from g_midi import STYLES, VOICES, Practice, Project, arrange, bundle, render
 from process_audio import AudioError, analyze, read_audio
@@ -68,8 +69,7 @@ def main(args=None):
         data = bundle(
             project, tracks, output, parts, Practice(opts.count_in, opts.click)
         )
-        with opts.output.open("xb") as f:
-            f.write(data)
+        write_output(opts.output, (data,))
         print(
             f"{project.mode} · {len(result.notes)}개 · {project.bpm} BPM · {opts.output}"
         )
