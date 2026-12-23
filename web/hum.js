@@ -21,6 +21,7 @@ import {
   splitNote,
   joinNote,
 } from "./hum-edit.js";
+import { PhraseEditor } from "./hum-phrase.js";
 import { Microphone } from "./hum-mic.js";
 
 const codes = {
@@ -68,14 +69,16 @@ const defaults = {
 const tickFields = ["space", "expression", "snap", "detail"];
 const notice = notices($("notice"), "problem", 3400, 6200);
 const message = notice.show;
-function fail(e) {
-  if (e?.name === "AbortError") return;
+function describeError(e) {
   const error = e?.message;
   let t = Object.hasOwn(codes, error) ? codes[error] : error;
   if (!t || !/[가-힣]/.test(t))
     t =
       "처리하지 못했어요. 소리이음이 실행 중인지 확인하거나 파일을 다시 열어 주세요.";
-  message(t, true);
+  return t;
+}
+function fail(e) {
+  if (e?.name !== "AbortError") message(describeError(e), true);
 }
 const parse = async (path, data) => await (await request(path, data)).json();
 const copy = (value) => structuredClone(value);
@@ -205,6 +208,29 @@ const ribbon = new Ribbon(
 const mic = new Microphone((raw) => {
   receive(raw, "나의 허밍");
 }, fail);
+
+const phrases = new PhraseEditor(
+  mic,
+  (notes, first, original) => {
+    if (lock || score !== original) return;
+    change(() => {
+      score.notes = notes;
+      index = first;
+      player.mode = "music";
+      if (player.loop) repeat(null);
+      player.seek(notes[first].start / 1000);
+      restartEdit();
+    });
+    message("구절을 바꿨어요. Ctrl+Z로 이전 연주로 되돌릴 수 있어요.");
+  },
+  describeError,
+);
+$("phrase").onclick = () => {
+  if (lock || !score) return;
+  player.pause();
+  pendingPlay = false;
+  phrases.open(score, index, +$("detail").value);
+};
 
 function forget() {
   ++loadToken;
@@ -540,6 +566,13 @@ function select(i) {
   fields();
   ribbon.sync(score, index, source, meta, player.loop);
 }
+const needsReview = (n) => n.certainty < 77;
+$("uncertain").onclick = () => {
+  const next = score.notes.findIndex((n, i) => i > index && needsReview(n));
+  select(next === -1 ? score.notes.findIndex(needsReview) : next);
+  restartEdit();
+  if (meta) $("hear").click();
+};
 function fields() {
   const n = score.notes[index];
   const [start, end] = intervalFor(score, index);
@@ -557,12 +590,15 @@ function fields() {
   $("onset").value = String(n.start / 1000);
   $("length").max = (end - n.start) / 1000;
   $("length").value = String(n.duration / 1000);
-  $("tip").textContent =
-    n.certainty < 77
-      ? "음높이가 불분명해요. 허밍과 악기를 비교해 들어 보세요."
-      : score.snap
-        ? "주황색 선은 박자 보정 후의 연주 위치예요. 음표 자체는 원래 시각을 유지해요."
-        : "음표를 끌어 높이와 위치를 바꾸고, 오른쪽 끝을 끌어 길이를 조절하세요.";
+  const uncertain = score.notes.filter(needsReview).length;
+  $("uncertain").hidden = !uncertain;
+  $("uncertain").textContent = "확인할 음 " + uncertain + "개";
+  icon($("uncertain"), "next");
+  $("tip").textContent = needsReview(n)
+    ? "음높이가 불분명해요. 허밍과 악기를 비교해 들어 보세요."
+    : score.snap
+      ? "주황색 선은 박자 보정 후의 연주 위치예요. 음표 자체는 원래 시각을 유지해요."
+      : "음표를 끌어 높이와 위치를 바꾸고, 오른쪽 끝을 끌어 길이를 조절하세요.";
 }
 function mix() {
   const ids = Object.keys(labels).filter((id) =>

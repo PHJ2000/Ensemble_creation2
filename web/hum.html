@@ -288,6 +288,12 @@
                   </select></label
                 >
               </div>
+              <div class="phraseTools">
+                <button id="phrase" data-icon="mic">한 구절 다시 부르기</button>
+                <button id="uncertain" class="quiet" data-icon="next" hidden>
+                  확인할 음
+                </button>
+              </div>
               <div class="helper">
                 <span id="tip"
                   >음표를 끌어 높이와 위치를 바꾸고, 오른쪽 끝을 끌어 길이를
@@ -438,6 +444,78 @@
       >
       <button id="credits" class="link">악기별 출처</button>
     </footer>
+    <dialog id="phraseDialog" aria-labelledby="phraseTitle">
+      <div class="dialogTitle">
+        <h2 id="phraseTitle">한 구절 다시 부르기</h2>
+        <button
+          class="square quiet"
+          data-close
+          data-icon="close"
+          title="구절 편집 닫기"
+        ></button>
+      </div>
+      <p>
+        새 가락을 선택한 길이에 맞춰요. 악기 연주만 바뀌고 처음 부른 허밍과 앞뒤
+        음표는 그대로 남아요.
+      </p>
+      <div class="phraseFields">
+        <label>첫 음<select id="phraseFirst"></select></label>
+        <label>끝 음<select id="phraseLast"></select></label>
+      </div>
+      <div class="compareLine">
+        <button
+          class="quiet"
+          id="hearOld"
+          data-icon="speaker"
+          aria-pressed="false"
+        >
+          기존 연주
+        </button>
+        <span id="phraseOld"></span>
+      </div>
+      <canvas
+        width="960"
+        height="110"
+        id="oldLine"
+        role="img"
+        aria-label="선택한 가락"
+      ></canvas>
+      <div class="phraseFields">
+        <button id="phraseMic" data-icon="mic">구절 녹음</button>
+        <button id="phraseFile" data-icon="folder">파일 선택</button>
+        <input
+          id="phraseInput"
+          hidden
+          type="file"
+          accept="audio/*,.m4a,.flac,.ogg,.wav,.mp3,.webm"
+        />
+      </div>
+      <div id="replacement" hidden>
+        <div class="compareLine">
+          <button
+            class="quiet"
+            id="hearNew"
+            data-icon="speaker"
+            aria-pressed="false"
+          >
+            새 연주
+          </button>
+          <span id="phraseNew"></span>
+        </div>
+        <canvas
+          width="960"
+          height="110"
+          id="newLine"
+          role="img"
+          aria-label="바꿀 가락"
+        ></canvas>
+      </div>
+      <p id="phraseStatus" role="status"></p>
+      <div class="row actions">
+        <button data-close>취소</button>
+        <button class="green" id="phraseApply" disabled>구절 바꾸기</button>
+      </div>
+    </dialog>
     <dialog id="record" aria-labelledby="recordTitle">
       <div class="dialogTitle">
         <h2 id="recordTitle">허밍 녹음</h2>

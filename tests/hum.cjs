@@ -168,40 +168,41 @@ test("stereo, MIDI, MP3 and FLAC, default files exclude the original", async (t)
   await download(p, "wav", true);
   assert.ok(requests.at(-1).withHum && requests.at(-1).audio);
 });
-test("record using a generated tone, monitor without feedback, release capture", async (t) => {
-  const p = await pageFor(t, 1140, () => {
-    window.fake = { tracks: [], started: [] };
-    Object.defineProperty(navigator, "mediaDevices", {
-      value: {
-        enumerateDevices: async () => [
-          { kind: "audioinput", deviceId: "test", label: "Test microphone" },
-        ],
-        getUserMedia: async () => {
-          const ctx = new AudioContext();
-          await ctx.resume();
-          const out = ctx.createMediaStreamDestination();
-          const tone = ctx.createOscillator();
-          const gain = ctx.createGain();
-          gain.gain.value = 0.22;
-          tone.frequency.value = 220;
-          tone.connect(gain).connect(out);
-          tone.start();
-          window.fake.tone = tone;
-          window.fake.tracks.push(out.stream.getAudioTracks()[0]);
-          return out.stream;
-        },
+function virtualMic() {
+  window.fake = { tracks: [], started: [] };
+  Object.defineProperty(navigator, "mediaDevices", {
+    value: {
+      enumerateDevices: async () => [
+        { kind: "audioinput", deviceId: "test", label: "Test microphone" },
+      ],
+      getUserMedia: async () => {
+        const ctx = new AudioContext();
+        await ctx.resume();
+        const out = ctx.createMediaStreamDestination();
+        const tone = ctx.createOscillator();
+        const gain = ctx.createGain();
+        gain.gain.value = 0.22;
+        tone.frequency.value = 220;
+        tone.connect(gain).connect(out);
+        tone.start();
+        window.fake.tone = tone;
+        window.fake.tracks.push(out.stream.getAudioTracks()[0]);
+        return out.stream;
       },
-    });
-    const start = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.buffer?.sampleRate === 32000)
-        window.fake.started.push({
-          rate: this.playbackRate.value,
-          loop: this.loop,
-        });
-      return start.apply(this, args);
-    };
+    },
   });
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (...args) {
+    if (this.buffer?.sampleRate === 32000)
+      window.fake.started.push({
+        rate: this.playbackRate.value,
+        loop: this.loop,
+      });
+    return start.apply(this, args);
+  };
+}
+test("record using a generated tone, monitor without feedback, release capture", async (t) => {
+  const p = await pageFor(t, 1140, virtualMic);
   await p.click("#mic");
   await p.waitForSelector("#start:enabled");
   await p.selectOption("#liveInstrument", "haegeum");
@@ -508,4 +509,143 @@ test("only the downloaded hum can be acknowledged, never a later edit", async (t
   assert.equal(await p.isVisible("#dirty"), false);
   await p.click("[data-patch=daegeum]");
   assert.ok(await p.isVisible("#dirty"));
+});
+
+async function phraseAudio(p, silent = false) {
+  const wav = await (
+    await p.request.get(new URL("/api/hum/example/ripple", root).href)
+  ).body();
+  if (silent) wav.fill(0, 44);
+  await p.setInputFiles("#phraseInput", {
+    name: "다시 부른 소절.wav",
+    mimeType: "audio/wav",
+    buffer: wav,
+  });
+}
+test("replace a phrase, compare both takes and undo without changing the source or mix", async (t) => {
+  const p = await pageFor(t, 380);
+  await example(p, "spring");
+  const original = await project(p, true);
+  assert.ok(original.audio);
+  await p.click("#phrase");
+  await p.selectOption("#phraseFirst", "4");
+  await p.selectOption("#phraseLast", "11");
+  await phraseAudio(p);
+  await p.waitForSelector("#phraseApply:enabled");
+  assert.equal(
+    await p
+      .locator("#phraseDialog")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    true,
+  );
+  for (const id of ["hearOld", "hearNew"]) {
+    await p.click("#" + id);
+    await p.waitForSelector("#" + id + "[aria-pressed=true]");
+    await p.click("#" + id);
+    assert.equal(await p.getAttribute("#" + id, "aria-pressed"), "false");
+  }
+  await p.click("#phraseApply");
+  await waitForTake(p);
+  const result = await project(p, true);
+  assert.equal(result.notes.length, original.notes.length - 8 + 15);
+  assert.deepEqual(result.notes.slice(0, 4), original.notes.slice(0, 4));
+  assert.deepEqual(result.notes.slice(19), original.notes.slice(12));
+  assert.equal(result.notes[4].start, original.notes[4].start);
+  const end = (n) => n.start + n.duration;
+  assert.equal(end(result.notes[18]), end(original.notes[11]));
+  assert.deepEqual({ ...result, notes: original.notes }, original);
+  await p.click("#undo");
+  assert.deepEqual(await project(p, true), original);
+  await p.click("#redo");
+  const withoutVoice = await project(p);
+  assert.deepEqual(withoutVoice.notes, result.notes);
+  assert.ok(!withoutVoice.audio);
+  await p.setInputFiles("#file", {
+    name: "새 구절.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(withoutVoice)),
+  });
+  await waitForTake(p);
+  assert.deepEqual(await project(p), withoutVoice);
+});
+test("a new phrase can be sung into an existing melody and cancelled safely", async (t) => {
+  const p = await pageFor(t, 1120, virtualMic);
+  await example(p);
+  const before = await project(p, true);
+  await p.click("#phrase");
+  await p.click("#phraseMic");
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForTimeout(780);
+  await p.click("#start");
+  await p.waitForSelector("#phraseApply:enabled");
+  assert.equal(await p.getAttribute("#newLine", "aria-label"), "라3");
+  assert.ok(
+    await p.evaluate(() =>
+      window.fake.tracks.every((track) => track.readyState === "ended"),
+    ),
+  );
+  await p.keyboard.press("Escape");
+  await p.waitForSelector("#phraseDialog", { state: "hidden" });
+  assert.deepEqual(await project(p, true), before);
+  await p.click("#phrase");
+  assert.ok(await p.isDisabled("#phraseApply"));
+  await p.click("#phraseMic");
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForTimeout(650);
+  await p.evaluate(() =>
+    window.fake.tracks.at(-1).dispatchEvent(new Event("ended")),
+  );
+  await p.waitForSelector("#phraseStatus.problem");
+  assert.ok(await p.isDisabled("#phraseApply"));
+  await p.click("#phraseDialog [data-close]");
+  assert.deepEqual(await project(p, true), before);
+});
+test("silent and cancelled phrase analysis cannot overwrite a later edit", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  const before = await project(p);
+  await p.click("#phrase");
+  await phraseAudio(p, true);
+  await p.waitForSelector("#phraseStatus.problem");
+  assert.ok(await p.isDisabled("#phraseApply"));
+  let release;
+  const gate = new Promise((r) => (release = r));
+  await p.route("**/api/hum/listen", async (route) => {
+    await gate;
+    await route.continue().catch(() => {});
+  });
+  const requested = p.waitForRequest("**/api/hum/listen");
+  await phraseAudio(p);
+  await requested;
+  await p.click("#phraseDialog [data-close]");
+  await p.selectOption("#pitch", "68");
+  release();
+  await waitForTake(p);
+  const after = await project(p);
+  assert.deepEqual(after.notes, [
+    { ...before.notes[0], pitch: 68 },
+    ...before.notes.slice(1),
+  ]);
+  await p.click("#phrase");
+  assert.ok(await p.isDisabled("#phraseApply"));
+});
+test("jump to uncertain pitches in order without changing the project", async (t) => {
+  const p = await pageFor(t, 360);
+  await example(p);
+  const data = await project(p);
+  data.notes.forEach((n, i) => (n.certainty = [2, 6].includes(i) ? 50 : 96));
+  await p.setInputFiles("#file", {
+    name: "불확실.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(data)),
+  });
+  await p.waitForSelector("#uncertain");
+  await waitForTake(p);
+  for (const i of [3, 7, 3]) {
+    await p.click("#uncertain");
+    assert.equal(await p.textContent("#which"), i + " / 15");
+  }
+  assert.deepEqual(await project(p), data);
 });

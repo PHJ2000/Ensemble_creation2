@@ -19,27 +19,30 @@ export function intervalFor(score, i) {
     n[i + 1]?.start ?? score.duration,
   ];
 }
+function contour(values, duration, left = 0, right = 1) {
+  if (!values?.length) return [];
+  const length = Math.min(1000, Math.max(2, Math.round(duration / 30)));
+  return Array.from({ length }, (_, i) => {
+    const pos =
+      (left + ((right - left) * i) / (length - 1)) * (values.length - 1);
+    const j = Math.floor(pos);
+    return Math.round(
+      values[j] + ((values[j + 1] ?? values[j]) - values[j]) * (pos - j),
+    );
+  });
+}
+
 export function crop(n, start, duration, shiftPitch = 0) {
   const left = clamp((start - n.start) / n.duration, 0, 1);
   const right = clamp((start + duration - n.start) / n.duration, 0, 1);
-  const curve = (values) => {
-    if (!values?.length) return [];
-    const length = Math.min(1000, Math.max(2, Math.round(duration / 30)));
-    return Array.from({ length }, (_, i) => {
-      const pos =
-        (left + ((right - left) * i) / (length - 1)) * (values.length - 1);
-      const j = Math.floor(pos);
-      return Math.round(
-        values[j] + ((values[j + 1] ?? values[j]) - values[j]) * (pos - j),
-      );
-    });
-  };
   return {
     ...n,
     start,
     duration,
-    curve: curve(n.curve).map((x) => clamp(x - 100 * shiftPitch, -200, 200)),
-    levels: curve(n.levels),
+    curve: contour(n.curve, duration, left, right).map((x) =>
+      clamp(x - 100 * shiftPitch, -200, 200),
+    ),
+    levels: contour(n.levels, duration, left, right),
     pitch: n.pitch + shiftPitch,
   };
 }
@@ -137,4 +140,54 @@ export function joinNote(score, index) {
     curve: combined("curve"),
     levels: combined("levels"),
   });
+}
+
+// Use absolute edges for every note. Rounding each gap independently would
+// change the phrase length, particularly after a fast run of short notes.
+export function fitPhrase(score, first, last, take) {
+  const notes = score.notes;
+  if (
+    !Number.isInteger(first) ||
+    !Number.isInteger(last) ||
+    first < 0 ||
+    last < first ||
+    last >= notes.length ||
+    !take.length
+  )
+    throw Error("바꿀 음표 범위를 다시 선택하세요.");
+  if (notes.length - (last - first + 1) + take.length > MAX_NOTES)
+    throw Error(
+      "전체 음표가 240개를 넘어요. 더 큰 구간을 선택하거나 음을 줄여 보세요.",
+    );
+  const left = notes[first].start;
+  const end = notes[last].start + notes[last].duration;
+  const origin = take[0].start;
+  const span = take.at(-1).start + take.at(-1).duration - origin;
+  const min = 40;
+  if (end - left < min * take.length)
+    throw Error(
+      "음이 너무 많아 이 구간에 들어가지 않아요. 끝 음을 더 뒤로 옮겨 보세요.",
+    );
+  const scale = (at) =>
+    left + Math.round(((at - origin) * (end - left)) / span);
+  let next = left;
+  const fitted = take.map((n, i) => {
+    // Leave space for every later attack, including at the end of the piece.
+    const latest = end - (take.length - i - 1) * min;
+    const start = clamp(scale(n.start), next, latest - min);
+    next = clamp(scale(n.start + n.duration), start + min, latest);
+    const duration = next - start;
+    const stretch = (points) =>
+      points?.length > 4 + Math.floor(duration / 10)
+        ? contour(points, duration)
+        : [...(points || [])];
+    return {
+      ...n,
+      start,
+      duration,
+      curve: stretch(n.curve),
+      levels: stretch(n.levels),
+    };
+  });
+  return [...notes.slice(0, first), ...fitted, ...notes.slice(last + 1)];
 }

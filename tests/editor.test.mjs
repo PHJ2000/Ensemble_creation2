@@ -9,6 +9,7 @@ import {
   splitNote,
   joinNote,
   intervalFor,
+  fitPhrase,
   trimBounds,
   crop,
 } from "../web/hum-edit.js";
@@ -364,4 +365,66 @@ test("a mixer preview never mutates the old score and treats zero as a value", (
     mute: false,
   });
   assert.notEqual(reset.lead, reset.other);
+});
+
+const sung = (start, duration, pitch) => ({
+  pitch,
+  start,
+  duration,
+  velocity: 86,
+  style: "auto",
+  certainty: 90,
+  curve: [-10, 30, 20],
+  levels: [50, 100, 80],
+});
+test("re-sung phrases keep their neighbours, expression, internal rests and exact end", () => {
+  const notes = [
+    sung(200, 180, 55),
+    sung(450, 200, 56),
+    sung(750, 600, 57),
+    sung(1350, 850, 58),
+  ];
+  const take = [sung(600, 250, 60), sung(950, 100, 62)];
+  const snap = structuredClone({ notes, take });
+  const result = fitPhrase({ notes }, 1, 2, take);
+  assert.deepEqual(result, [
+    notes[0],
+    sung(450, 500, 60),
+    sung(1150, 200, 62),
+    notes[3],
+  ]);
+  result[1].curve[0] = 83;
+  assert.deepEqual({ notes, take }, snap);
+});
+test("a one-note retake can compress or extend its contour without exceeding shape limits", () => {
+  const long = sung(800, 26000, 65);
+  long.curve = Array.from({ length: 900 }, (_, i) => Math.round(i / 10));
+  const [small] = fitPhrase({ notes: [sung(10, 40, 57)] }, 0, 0, [long]);
+  assert.deepEqual(small.curve, [0, 90]);
+  assert.equal(small.start, 10);
+  assert.equal(small.duration, 40);
+  assert.equal(small.pitch, 65);
+});
+test("short runs fit exactly without overlap even when a pause consumes most of the take", () => {
+  const score = { notes: [sung(80, 120, 50)] };
+  const take = [sung(0, 100, 60), sung(105, 2600, 61), sung(5020, 200, 62)];
+  const result = fitPhrase(score, 0, 0, take);
+  assert.deepEqual(
+    result.map((n) => [n.start, n.duration]),
+    [
+      [80, 40],
+      [120, 40],
+      [160, 40],
+    ],
+  );
+  assert.throws(
+    () => fitPhrase(score, 0, 0, [...take, sung(5600, 100, 62)]),
+    /들어가지/,
+  );
+  assert.throws(() => fitPhrase(score, 1, 0, take), /범위/);
+  assert.throws(() => fitPhrase(score, 0, 0, []), /범위/);
+  const full = {
+    notes: Array.from({ length: 240 }, (_, i) => sung(i * 120, 120, 60)),
+  };
+  assert.throws(() => fitPhrase(full, 239, 239, take), /240/);
 });

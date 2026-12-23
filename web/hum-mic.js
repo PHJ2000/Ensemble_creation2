@@ -70,7 +70,9 @@ export class Microphone {
     this.blocks = [];
     this.chosen = "";
     this.dialog = $("record");
-    this.dialog.addEventListener("close", () => this.close());
+    this.dialog.addEventListener("close", () => {
+      if (!this.dialog.open) this.close();
+    });
     $("monitor").onchange = $("liveInstrument").onchange = () => this.follow();
     $("device").onchange = () => {
       this.chosen = $("device").value;
@@ -111,7 +113,9 @@ export class Microphone {
         "실시간 듣기를 준비하지 못했어요. 녹음 후에 연주할 수 있어요.";
     }
   }
-  open() {
+  open(options = {}) {
+    this.options = options;
+    $("recordTitle").textContent = options.title || "허밍 녹음";
     $("monitor").checked = false;
     $("monitorInfo").textContent = "스피커에서는 소리가 다시 녹음될 수 있어요.";
     this.dialog.showModal();
@@ -358,24 +362,29 @@ export class Microphone {
   }
   async finish(interrupted = false) {
     if (!this.recording) return;
+    const options = this.options;
+    const { done = this.done, fail = this.fail } = options;
+    const instrument = $("liveInstrument").value;
     const blocks = this.blocks,
       rate = this.ctx.sampleRate,
       count = this.count;
     this.close();
     this.dialog.close();
     if (count < rate * 0.3) {
-      this.fail(Error("한 음을 0.3초 이상 불러 주세요."));
+      fail(Error("한 음을 0.3초 이상 불러 주세요."));
       return;
     }
     try {
       const pcm = await convert(blocks, rate, count);
-      this.done({
+      if (this.options !== options) return;
+      done({
         ...Sori.pack(pcm),
-        instrument: $("liveInstrument").value,
+        instrument,
         interrupted,
       });
     } catch {
-      this.fail(Error("녹음 처리를 마치지 못했어요. 다시 시도해 주세요."));
+      if (this.options !== options) return;
+      fail(Error("녹음 처리를 마치지 못했어요. 다시 시도해 주세요."));
     }
   }
 }
