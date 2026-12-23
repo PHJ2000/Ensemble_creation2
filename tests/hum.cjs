@@ -245,6 +245,25 @@ test("stereo, MIDI, MP3 and FLAC, default files exclude the original", async (t)
   await download(p, "wav", true);
   assert.ok(requests.at(-1).withHum && requests.at(-1).audio);
 });
+test("MIDI ignores a hidden voice checkbox and a new export starts without a recording", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  await p.click("#export");
+  await p.check("#voice");
+  await p.selectOption("#format", "mid");
+  assert.ok(await p.isHidden("#include"));
+  const request = p.waitForRequest("**/api/hum/file/mid");
+  const saved = p.waitForEvent("download");
+  await p.click("#download");
+  const payload = (await request).postDataJSON();
+  await saved;
+  assert.ok(!("audio" in payload) && !("withHum" in payload));
+  await p.click("#save");
+  assert.ok(await p.isVisible("#include"));
+  assert.equal(await p.isChecked("#voice"), false);
+  await p.keyboard.press("Escape");
+  assert.ok(!(await project(p)).audio);
+});
 function virtualMic() {
   window.fake = { tracks: [], started: [] };
   Object.defineProperty(navigator, "mediaDevices", {

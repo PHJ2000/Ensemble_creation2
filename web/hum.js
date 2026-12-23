@@ -1,16 +1,6 @@
 import { EditHistory } from "./edit-history.js";
 import { openStudio } from "./studio-session.js";
-import {
-  bindTitle,
-  saveFile,
-  notices,
-  $,
-  all,
-  press,
-  icon,
-  node,
-  button,
-} from "./ui.js";
+import { bindTitle, notices, $, all, press, icon, node, button } from "./ui.js";
 for (const el of all("[data-icon]")) {
   icon(el, el.dataset.icon);
   if (el.title && !el.textContent.trim())
@@ -40,6 +30,7 @@ import {
   joinNote,
 } from "./hum-edit.js";
 import { PhraseEditor } from "./hum-phrase.js";
+import { bindExport, saveTake } from "./hum-export.js";
 import { Microphone } from "./hum-mic.js";
 
 const codes = {
@@ -289,7 +280,7 @@ function forget() {
   $("home").hidden = false;
   $("status").textContent = "";
   document.body.classList.remove("editing");
-  $("by").textContent = "";
+  exportDialog.credit("");
   reflectTitle();
   window.scrollTo(0, 0);
 }
@@ -300,8 +291,7 @@ function loadPreview(bytes) {
   $("seek").value = Math.round(player.at * 1000);
   $("status").textContent = "";
   $("play").disabled = $("hear").disabled = false;
-  $("by").textContent = meta.credit;
-  if ($("deliver").open) formatInfo();
+  exportDialog.credit(meta.credit);
   paint(false);
   const needPlay = pendingPlay;
   pendingPlay = false;
@@ -323,6 +313,7 @@ function rebuild(immediate = false) {
   player.pause();
   player.rendered = null;
   meta = null;
+  exportDialog.credit("");
   $("status").textContent = "연주 준비 중";
   $("play").disabled = $("hear").disabled = true;
   preview.schedule(
@@ -349,14 +340,12 @@ function display(data, input, isSaved = false, play = true) {
   player.length = (score.duration + 1650) / 1000;
   player.at = 0;
   $("clock").textContent = time(0);
-  $("publish").open = false;
   $("precision").open = false;
-  $("voice").checked = false;
+  exportDialog.reset(Boolean(source));
   $("loops").hidden = true;
   press($("repeat"), false);
   $("detection").hidden = !source;
   taps = [];
-  $("format").querySelector("[value=original]").disabled = !source;
   $("status").textContent = "";
   pendingPlay = play;
   paint();
@@ -884,78 +873,16 @@ $("noteLoop").onclick = () => {
   ]);
 };
 $("allLoop").onclick = () => repeat([0, player.length]);
-function formatInfo() {
-  const kind = $("format").value;
-  $("include").hidden = !source || ["mid", "original"].includes(kind);
-  $("publish").hidden = ["original", "project"].includes(kind) || !meta;
-  $("include").lastChild.textContent =
-    kind === "project"
-      ? "프로젝트에 허밍 원음도 저장"
-      : "연주에 내 허밍도 포함";
-  const withHum = $("voice").checked && source;
-  const suffix = withHum
-    ? " 원음과 악기가 함께 들려요."
-    : " 내 목소리는 들어가지 않아요.";
-  $("description").textContent =
-    kind === "mid"
-      ? "음정과 연주 시각을 옮겨요. 국악기 소리로 듣고 싶다면 WAV를 선택해 주세요."
-      : kind === "project"
-        ? withHum
-          ? "내 목소리가 포함돼요. 공유할 때 확인해 주세요."
-          : "보정한 선율과 연주 설정을 저장해요. 원음은 제외돼요."
-        : kind === "pack"
-          ? "믹스, 악기별 트랙, MIDI와 프로젝트를 묶어요." + suffix
-          : kind === "original"
-            ? "가져온 허밍 원음을 모노 22.05kHz WAV로 저장해요."
-            : "현재 트랙 음량으로 저장해요." + suffix;
-}
-function deliver(kind) {
-  if (!score || lock) return;
-  $("title").blur();
-  $("format").value = kind;
-  $("voice").checked = false;
-  $("publish").open = false;
-  formatInfo();
-  $("deliver").showModal();
-}
-$("save").onclick = () => deliver("project");
-$("export").onclick = () => deliver("wav");
-$("format").onchange = $("voice").onchange = formatInfo;
-$("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText($("by").textContent);
-    $("copy").textContent = "복사했어요";
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents($("by"));
-    const select = getSelection();
-    select.removeAllRanges();
-    select.addRange(range);
-    $("copy").textContent = "선택한 문구를 Ctrl+C로 복사하세요";
-  }
-  setTimeout(() => ($("copy").textContent = "출처 문구 복사"), 2900);
-};
-$("download").onclick = async () => {
-  const kind = $("format").value;
-  const include = source && $("voice").checked;
-  $("deliver").close();
-  setBusy("파일을 만들고 있어요");
-  try {
-    const name = score.title;
-    if (kind === "original") {
-      message((await saveFile(source.blob, name + "-허밍.wav")).message);
-      return;
-    }
-    if (kind === "project") {
-      const checkpoint = JSON.stringify(score);
-      const take = loadToken;
-      const data = await parse("check", { score });
-      if (include) data.audio = source.audio;
-      const result = await saveFile(
-        new Blob([JSON.stringify(data)], { type: "application/json" }),
-        name + ".hum.json",
-      );
-      if (checkpoint === saved) message(result.message);
+const exportDialog = bindExport({
+  canOpen: () => score && !lock,
+  async download(kind, include) {
+    const take = loadToken;
+    const checkpoint = kind === "project" && JSON.stringify(score);
+    setBusy("파일을 만들고 있어요");
+    try {
+      const recording = kind === "original" || include ? source : null;
+      const result = await saveTake(kind, score, recording);
+      if (!checkpoint || checkpoint === saved) message(result.message);
       else
         notice.project(
           result,
@@ -968,31 +895,13 @@ $("download").onclick = async () => {
             reflectTitle();
           },
         );
-      return;
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy("");
     }
-    const payload = { score };
-    if (include && kind !== "mid") {
-      payload.withHum = true;
-      payload.audio = source.audio;
-    }
-    const data = await (await request("file/" + kind, payload)).blob();
-    message(
-      (
-        await saveFile(
-          data,
-          name +
-            (payload.withHum ? "-함께" : "") +
-            "." +
-            (kind === "pack" ? "zip" : kind),
-        )
-      ).message,
-    );
-  } catch (e) {
-    fail(e);
-  } finally {
-    setBusy("");
-  }
-};
+  },
+});
 $("back").onclick = () => {
   if (leave()) forget();
 };
