@@ -1037,3 +1037,54 @@ test("song warns before leaving during a title edit and normalizes it once", asy
   assert.equal(await p.inputValue("#songTitle"), "겨울");
   assert.equal(await warn(), true);
 });
+
+test("a take title protects unsaved typing without waiting for blur or replaying the music", async (t) => {
+  const p = await pageFor(t);
+  const clip = {
+    version: "sorieum-hum-1",
+    title: "솔바람",
+    duration: 1200,
+    bpm: 88,
+    notes: [{ start: 50, duration: 500, pitch: 60 }],
+  };
+  const renders = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/hum/play")) renders.push(r.url());
+  });
+  await p.setInputFiles("#file", documentFile("솔바람.hum.json", clip));
+  await waitForTake(p);
+  const warns = () =>
+    p.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+  assert.equal(await warns(), false);
+  await p.fill("#title", " 바람결 ".normalize("NFD"));
+  assert.equal(await warns(), true);
+  assert.ok(await p.isVisible("#dirty"));
+  await p.fill("#title", "솔바람 ");
+  assert.equal(await warns(), false);
+  await p.fill("#title", " 바람결 ".normalize("NFD"));
+  await p.keyboard.press("Enter");
+  assert.equal(await p.inputValue("#title"), "바람결");
+  await p.click("#undo");
+  assert.equal(await p.inputValue("#title"), clip.title);
+  await waitForTake(p);
+  assert.equal(await warns(), false);
+  await p.click("#redo");
+  await waitForTake(p);
+  assert.equal(await p.inputValue("#title"), "바람결");
+  assert.equal(renders.length, 1);
+  assert.equal((await project(p)).title, "바람결");
+  const receipt = await p.waitForSelector("#notice .confirm-save");
+  await p.fill("#title", "다시 바꾼 제목");
+  await receipt.evaluate((b) => b.click());
+  assert.ok(await p.isVisible("#dirty"));
+  await p.keyboard.press("Control+s");
+  const wait = p.waitForEvent("download");
+  await p.click("#download");
+  const result = JSON.parse(await readFile(await (await wait).path()));
+  assert.equal(result.title, "다시 바꾼 제목");
+  await p.click("#notice .confirm-save");
+  assert.equal(await warns(), false);
+});

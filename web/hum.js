@@ -1,6 +1,16 @@
 import { EditHistory } from "./edit-history.js";
 import { openStudio } from "./studio-session.js";
-import { saveFile, notices, $, all, press, icon, node, button } from "./ui.js";
+import {
+  bindTitle,
+  saveFile,
+  notices,
+  $,
+  all,
+  press,
+  icon,
+  node,
+  button,
+} from "./ui.js";
 for (const el of all("[data-icon]")) {
   icon(el, el.dataset.icon);
   if (el.title && !el.textContent.trim())
@@ -104,7 +114,13 @@ let wasPlaying = false;
 let prepared = null,
   sampleTitle = "",
   samplePlayer = null;
-const dirty = () => Boolean(score && JSON.stringify(score) !== saved);
+const titleField = bindTitle($("title"), "나의 허밍", reflectTitle, (title) => {
+  if (score && title !== score.title)
+    change(() => (score.title = title), false);
+});
+const titlePending = () => titleField.read() !== score.title;
+const dirty = () =>
+  Boolean(score && (titlePending() || JSON.stringify(score) !== saved));
 const leave = () =>
   !dirty() || confirm("저장하지 않은 변경이 있어요. 현재 작업을 닫을까요?");
 function setBusy(text) {
@@ -122,8 +138,8 @@ function reflectTitle() {
 }
 // Recordings are immutable. A history entry holds a shared reference, never
 // a fresh copy of the recording or its encoded bytes on every note edit.
-function snapshot() {
-  return { score: copy(score), index, source };
+function snapshot(sound) {
+  return { score: copy(score), index, source, sound };
 }
 function resetClock() {
   pendingPlay = player.active || pendingPlay;
@@ -154,17 +170,20 @@ $("tighten").onclick = () =>
         "초 줄였어요. 실행 취소로 원래 길이를 복원할 수 있어요.",
     );
   });
+function refreshSound(sound) {
+  if (sound) rebuild();
+  else player.updateMix(score.mix);
+}
 function change(action, sound = true) {
   if (!score || lock) return;
-  const before = snapshot();
+  const before = snapshot(sound);
   try {
     action();
     if (JSON.stringify(before.score) === JSON.stringify(score)) {
       paint();
       return;
     }
-    if (sound) rebuild();
-    else player.updateMix(score.mix);
+    refreshSound(sound);
     edits.remember(before);
   } catch (e) {
     score = before.score;
@@ -175,14 +194,15 @@ function change(action, sound = true) {
   paint();
 }
 function revert(back) {
-  if (!edits.peek(back) || lock) return;
-  const previous = edits.move(back, snapshot());
+  const target = edits.peek(back);
+  if (!target || lock) return;
+  const previous = edits.move(back, snapshot(target.sound));
   const resized = score.duration !== previous.score.duration;
   score = previous.score;
   index = previous.index;
   source = previous.source;
   if (resized) resetClock();
-  rebuild();
+  refreshSound(previous.sound);
   paint();
 }
 function playhead(sec, playing) {
@@ -318,6 +338,7 @@ function display(data, input, isSaved = false, play = true) {
   source = input;
   index = 0;
   saved = isSaved ? JSON.stringify(data) : "";
+  $("title").value = score.title;
   $("home").hidden = true;
   $("work").hidden = false;
   document.body.classList.add("editing");
@@ -657,9 +678,9 @@ function mix() {
 function paint(refresh = true) {
   if (!score) return;
   if (refresh) {
+    titleField.sync(score.title);
     reflectTitle();
     $("tighten").hidden = trimBounds(score)[2] < 160;
-    if (document.activeElement !== $("title")) $("title").value = score.title;
     $("count").textContent = score.notes.length + "음";
     all("[data-group]").forEach((b) =>
       press(b, score.ensemble === b.dataset.group),
@@ -757,13 +778,6 @@ $("split").onclick = () =>
 $("join").onclick = () => change(() => joinNote(score, index));
 $("undo").onclick = () => revert(true);
 $("redo").onclick = () => revert(false);
-$("title").onchange = () => {
-  change(() => (score.title = $("title").value.trim() || "나의 허밍"), false);
-  $("title").value = score.title;
-};
-$("title").onkeydown = (e) => {
-  if (e.key === "Enter" && !e.isComposing) $("title").blur();
-};
 for (const id of [
   "register",
   "rhythm",
@@ -945,7 +959,10 @@ $("download").onclick = async () => {
       else
         notice.project(
           result,
-          () => take === loadToken && JSON.stringify(score) === checkpoint,
+          () =>
+            take === loadToken &&
+            !titlePending() &&
+            JSON.stringify(score) === checkpoint,
           () => {
             saved = checkpoint;
             reflectTitle();

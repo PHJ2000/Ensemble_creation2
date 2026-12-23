@@ -3,6 +3,7 @@ import { withLevel, createMixer, defaultMix } from "./studio-mixer.js";
 import { RenderJob } from "./studio-render.js";
 import { StudioSession } from "./studio-session.js";
 import {
+  bindTitle,
   saveFile,
   notices,
   $,
@@ -183,18 +184,39 @@ const snapshot = () => ({
   lyrics: $("lyrics").value,
   draft: state.lyricDraft,
 });
+// Edits that need no score validation share one history and transport update.
+function commitLocal(next) {
+  if (next === song()) return false;
+  edits.remember(snapshot());
+  state.data.song = next;
+  state.dirty = true;
+  transport.sync(state.data);
+  return true;
+}
+const titleField = bindTitle($("title"), "제목 없는 곡", draft, (title) => {
+  queue
+    .run(() => {
+      if (title === song().title) return;
+      commitLocal({ ...song(), title });
+      renderState();
+    })
+    .catch(fail);
+});
+const titlePending = () => state.data && titleField.read() !== song().title;
+const unsaved = () => state.dirty || state.lyricDraft || titlePending();
 function draft() {
   notice.refresh();
   if (!state.data) return;
-  session.update(state.dirty || state.lyricDraft ? snapshot() : null, (text) =>
-    say(text, true),
-  );
-  $("saved").classList.toggle("pending", state.dirty || state.lyricDraft);
+  const entry = unsaved() ? snapshot() : null;
+  if (entry && titlePending())
+    entry.song = { ...entry.song, title: titleField.read() };
+  session.update(entry, (text) => say(text, true));
+  $("saved").classList.toggle("pending", !!entry);
   $("saved").title = session.unavailable
     ? "이 탭의 임시 보관이 중단됐어요. 현재 곡을 파일로 저장해 주세요."
     : state.lyricDraft
       ? "가사 초안이 아직 적용되지 않았어요."
-      : state.dirty
+      : entry
         ? "현재 탭에 임시 보관 중"
         : "편집 전 또는 파일로 저장됨";
 }
@@ -399,7 +421,7 @@ function inspector() {
 function renderState(reset = false) {
   const s = song();
   document.title = s.title + " · 소리이음";
-  $("title").value = s.title;
+  titleField.sync(s.title);
   $("title").style.width = clamp([...s.title].length * 1.75 + 3, 8, 31) + "ch";
   $("tempo").value = s.tempo;
   $("key").textContent = keys[s.key] + (s.minor ? "m" : "");
@@ -722,24 +744,16 @@ function previewMix(id, key, value) {
 function commitMix(id, key, value) {
   return queue
     .run(() => {
-      const next = withLevel(song(), id, key, value);
-      if (next === song()) return;
-      edits.remember(snapshot());
-      state.data.song = next;
-      state.dirty = true;
+      if (!commitLocal(withLevel(song(), id, key, value))) return;
       $("undo").disabled = false;
       $("redo").disabled = true;
-      transport.sync(state.data);
       draft();
       mixer(state.data, state.info.channels);
     })
     .catch(fail);
 }
 function resetMix() {
-  edits.remember(snapshot());
-  state.data.song = { ...song(), mix: defaultMix(song()) };
-  state.dirty = true;
-  transport.sync(state.data);
+  commitLocal({ ...song(), mix: defaultMix(song()) });
   renderState();
 }
 function lock(on) {
@@ -1107,6 +1121,7 @@ async function importFile(file) {
   }
 }
 async function save(kind) {
+  $("title").blur();
   await queue.settle();
   if (state.locked) return;
   if (state.lyricDraft)
@@ -1145,7 +1160,10 @@ async function save(kind) {
     else
       notice.project(
         result,
-        () => !state.lyricDraft && JSON.stringify(song()) === checkpoint,
+        () =>
+          !state.lyricDraft &&
+          !titlePending() &&
+          JSON.stringify(song()) === checkpoint,
         () => {
           state.dirty = false;
           draft();
@@ -1367,19 +1385,6 @@ function wire() {
     e.target.value = "";
     importFile(file).catch(fail);
   };
-  $("title").onchange = (e) => {
-    const value = e.target.value.trim() || "제목 없는 곡";
-    queue
-      .run(() => {
-        if (value === song().title) return;
-        edits.remember(snapshot());
-        state.data.song = { ...song(), title: value };
-        transport.sync(state.data);
-        state.dirty = true;
-        renderState();
-      })
-      .catch(fail);
-  };
   $("tempo").onchange = (e) => {
     const tempo = e.target.valueAsNumber;
     change((s) => (s.tempo = tempo));
@@ -1578,7 +1583,7 @@ function wire() {
       .catch(fail);
   document.addEventListener("keydown", (e) => {
     if (!state.data || e.isComposing || $("modal").open || state.locked) return;
-    const command = e.ctrlKey || e.meta,
+    const command = e.ctrlKey || e.metaKey,
       key = e.key.toLowerCase();
     if (command && key === "s") {
       e.preventDefault();
@@ -1627,7 +1632,7 @@ function wire() {
     }
   });
   window.addEventListener("beforeunload", (event) => {
-    if (state.dirty || state.lyricDraft) {
+    if (unsaved()) {
       event.preventDefault();
       event.returnValue = "";
     }

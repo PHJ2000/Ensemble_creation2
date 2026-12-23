@@ -243,6 +243,30 @@ export async function saveFile(blob, name) {
 
 // Keep an unconfirmed download separate from the editor's saved checkpoint.
 // A later edit, notice or dismissal must invalidate even an old button reference.
+// The text being typed counts as unsaved, but only a committed title
+// belongs in undo history. Never replace an active IME composition on repaint.
+export function bindTitle(field, fallback, onInput, commit) {
+  // studio.score.text rejects Unicode category C. A pasted format mark
+  // must not invalidate the whole tab draft on the next load.
+  const read = () =>
+    field.value.replace(/\p{C}/gu, "").normalize("NFC").trim() || fallback;
+  field.oninput = () => onInput();
+  field.onchange = () => {
+    const title = read();
+    field.value = title;
+    commit(title);
+  };
+  field.onkeydown = (event) => {
+    if (!event.isComposing && event.key === "Enter") field.blur();
+  };
+  return {
+    read,
+    sync(title) {
+      if (document.activeElement !== field) field.value = title;
+    },
+  };
+}
+
 export function notices(el, errorClass, normalMs, errorMs) {
   let timer, current;
   function close() {

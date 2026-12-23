@@ -1,6 +1,7 @@
 // Sections are independent snapshots. A song never owns an input recording.
 import {
   $,
+  bindTitle,
   button,
   dropdown,
   icon,
@@ -100,13 +101,14 @@ export class SongEditor {
       if (!this.leave()) return;
       this.reset(empty());
     };
-    // Reflect typing immediately but keep each completed edit as one undo step.
-    $("songTitle").oninput = () => this.status();
-    $("songTitle").onchange = () => {
-      const title = this.title;
-      $("songTitle").value = title;
-      if (title !== this.state.title) this.change({ ...this.state, title });
-    };
+    this.titleField = bindTitle(
+      $("songTitle"),
+      defaultTitle,
+      () => this.status(),
+      (title) => {
+        if (title !== this.state.title) this.change({ ...this.state, title });
+      },
+    );
     $("songUndo").onclick = () => this.moveHistory(true);
     $("songRedo").onclick = () => this.moveHistory(false);
     $("songPreview").onclick = () => this.listen(0);
@@ -116,9 +118,6 @@ export class SongEditor {
       this.player.active ? this.player.pause() : this.player.begin();
     $("songCursor").oninput = () =>
       this.player.seek(+$("songCursor").value / 1000);
-    $("songTitle").onkeydown = (e) => {
-      if (!e.isComposing && e.key === "Enter") e.target.blur();
-    };
     this.dialog.onkeydown = (e) => {
       if (e.isComposing || e.target.closest("dialog") !== this.dialog) return;
       const key = e.key.toLowerCase();
@@ -143,13 +142,10 @@ export class SongEditor {
     };
   }
 
-  get title() {
-    return $("songTitle").value.normalize("NFC").trim() || defaultTitle;
-  }
-
   get dirty() {
     return (
-      (this.state.sections.length > 0 && this.title !== this.state.title) ||
+      (this.state.sections.length > 0 &&
+        this.titleField.read() !== this.state.title) ||
       this.saved !== bytes(this.state)
     );
   }
@@ -214,7 +210,7 @@ export class SongEditor {
     const titleOnly = state.sections === this.state.sections;
     this.state = state;
     if (titleOnly) {
-      $("songTitle").value = state.title;
+      this.titleField.sync(state.title);
       this.status();
     } else {
       this.clearAudio();
@@ -430,7 +426,7 @@ export class SongEditor {
       if (kind === "project") {
         this.notice.project(
           result,
-          () => this.state === song && this.title === song.title,
+          () => this.state === song && this.titleField.read() === song.title,
           () => {
             this.saved = bytes(song);
             this.status();
@@ -455,7 +451,7 @@ export class SongEditor {
 
   draw() {
     const { sections, title } = this.state;
-    $("songTitle").value = title;
+    this.titleField.sync(title);
     this.status();
     $("songEmpty").hidden = sections.length > 0;
     $("songWork").hidden = !sections.length;

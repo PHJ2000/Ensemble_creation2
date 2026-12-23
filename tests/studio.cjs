@@ -315,7 +315,7 @@ test("project confirmation clears only the matching studio draft", async (t) => 
   await value(p, "title", "저장할 곡");
   assert.equal((await project(p)).title, "저장할 곡");
   const previous = await p.waitForSelector("#toast .confirm-save");
-  await value(p, "title", "새 수정본");
+  await p.fill("#title", "새 수정본");
   await previous.evaluate((button) => button.click());
   assert.equal((await draftSong(p)).title, "새 수정본");
   assert.equal((await project(p)).title, "새 수정본");
@@ -604,4 +604,61 @@ test("mixer commits one step after a slow tempo edit and preserves zero on redo"
   await p.click("#resetMix");
   await waitLevel(100);
   assert.equal((await draftSong(p)).mix.lead.mute, false);
+});
+
+test("studio title protects unsaved typing and restores a tab draft before blur", async (t) => {
+  const p = await pageFor(t);
+  const initial = await p.inputValue("#title");
+  const warns = () =>
+    p.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+  assert.equal(await warns(), false);
+  await p.fill("#title", "새 곡".normalize("NFD"));
+  assert.equal(await warns(), true);
+  assert.equal((await draftSong(p)).title, "새 곡");
+  await p.fill("#title", initial);
+  assert.equal(await warns(), false);
+  assert.equal(await draftSong(p), null);
+  await p.fill("#title", "돌아온 봄");
+  await p.reload();
+  await p.waitForFunction(() => document.title.includes("돌아온 봄"));
+  assert.equal(await p.inputValue("#title"), "돌아온 봄");
+});
+
+test("studio title is committed by the save shortcut before creating the file", async (t) => {
+  const p = await pageFor(t);
+  await p.fill("#title", "  쉼표  ");
+  await p.dispatchEvent("#title", "keydown", {
+    key: "Enter",
+    isComposing: true,
+  });
+  assert.ok(
+    await p.evaluate(
+      () => document.activeElement === document.querySelector("#title"),
+    ),
+  );
+  const link = p.waitForEvent("download");
+  await p.keyboard.press("Control+s");
+  const doc = JSON.parse(await readFile(await (await link).path()));
+  assert.equal(doc.title, "쉼표");
+  await p.click(".confirm-save");
+  assert.equal(await draftSong(p), null);
+});
+
+test("pasted invisible title characters cannot spoil a recoverable studio draft", async (t) => {
+  const p = await pageFor(t);
+  await value(p, "tempo", 109);
+  await p.waitForFunction(
+    () =>
+      JSON.parse(sessionStorage.getItem("sori-studio-tab"))?.song?.tempo ===
+      109,
+  );
+  await p.fill("#title", "밤\u200b하늘");
+  await p.reload();
+  await p.waitForFunction(() => document.title.includes("소리이음"));
+  assert.equal(await p.inputValue("#tempo"), "109");
+  assert.equal(await p.inputValue("#title"), "밤하늘");
+  assert.equal((await project(p)).title, "밤하늘");
 });
