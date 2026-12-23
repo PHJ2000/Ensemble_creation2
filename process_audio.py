@@ -6,6 +6,7 @@ import io
 import math
 import struct
 import wave
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -94,8 +95,13 @@ def write_audio(samples: np.ndarray) -> bytes:
     return out.getvalue()
 
 
-def reduce_noise(samples: np.ndarray, strength: int = 45) -> np.ndarray:
-    """Estimate stationary background from quiet frames and apply a soft spectral gate."""
+def reduce_noise(
+    samples: np.ndarray,
+    strength: int = 45,
+    *,
+    refine_floor: Callable[[np.ndarray, np.ndarray, int], np.ndarray] | None = None,
+) -> np.ndarray:
+    """Estimate background from quiet frames and apply a soft spectral gate."""
     if not strength:
         return samples.copy()
 
@@ -105,6 +111,8 @@ def reduce_noise(samples: np.ndarray, strength: int = 45) -> np.ndarray:
         # Cap attenuation for sustained instruments without any clear room tone.
         quiet = magnitude[rms <= np.quantile(rms, 0.16)]
         noise = np.median(quiet, axis=0)
+        if refine_floor is not None:
+            noise = refine_floor(magnitude, noise, len(window) // 4)
         floor = 0.13
         reduce = np.minimum(1.5 * noise / (magnitude + 1e-6), 1 - floor)
         gain = 1 - strength * 0.01 * reduce

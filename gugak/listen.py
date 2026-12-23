@@ -12,6 +12,7 @@ from scipy.ndimage import (
     gaussian_filter1d,
     maximum_filter1d,
     median_filter,
+    minimum_filter1d,
     uniform_filter1d,
 )
 from scipy.signal import butter, find_peaks, lfilter, sosfiltfilt
@@ -70,6 +71,22 @@ def _reduce_tail(voice):
     return filter_spectrum(voice, np.hanning(HOP * 4).astype("f"), gain_for)
 
 
+def _moving_floor(magnitude, steady, hop):
+    """Follow slow low-frequency motor noise in the analysis copy only."""
+    span = 2 * round(1.5 * HZ / hop) + 1
+    if len(magnitude) < span:
+        return steady
+    bins = 1 + (350 * 2 * (len(steady) - 1)) // HZ
+    # A three-second opening removes isolated syllables from the floor.
+    # Limit the correction to the evidence from pauses, so even a sustained
+    # low note cannot by itself become a strong noise estimate.
+    smooth = uniform_filter1d(magnitude[:, :bins], 5, axis=0)
+    floor = maximum_filter1d(minimum_filter1d(smooth, span, axis=0), span, axis=0)
+    updated = np.broadcast_to(steady, magnitude.shape).copy()
+    updated[:, :bins] = np.clip(floor, steady[:bins], 3 * steady[:bins])
+    return updated
+
+
 def track(samples, *, room=False):
     """Estimate continuous f0 and strength at 10 ms, before pitch rounding.
 
@@ -86,7 +103,7 @@ def track(samples, *, room=False):
     blocks = voice[: len(voice) // 192 * 192].reshape(-1, 192)
     quiet, typical = np.quantile(np.mean(blocks**2, axis=1), [0.12, 0.95])
     if 0.0036 * typical <= quiet <= 0.48 * typical and typical > 1e-9:
-        voice = reduce_noise(voice, 90)
+        voice = reduce_noise(voice, 90, refine_floor=_moving_floor)
     if room:
         # Reduce the weight of low, sustained room modes. The source audio
         # stays untouched, including the reference track in exported mixes.

@@ -83,6 +83,29 @@ class Humming(unittest.TestCase):
             self.assertAlmostEqual(n.duration, 450, delta=55)
             self.assertGreater(n.certainty, 90)
 
+    def test_slowly_changing_motor_tone_does_not_split_the_example(self):
+        tune = example("wind")
+        t = np.arange(len(tune)) / RATE
+        fan = np.cos(2 * np.pi * (98 * t + 1.35 * t**2))
+        hiss = np.random.default_rng(128).standard_normal(len(t))
+        noisy = (tune + np.std(tune) * (0.34 * fan + 0.12 * hiss)).astype("f")
+        original = noisy.copy()
+        heard = transcribe(noisy)
+        self.assertEqual(
+            [note.pitch for note in heard.notes],
+            [p for p, _ in TUNES["wind"][2] if p],
+        )
+        np.testing.assert_array_equal(noisy, original)
+
+    def test_a_sustained_low_hum_survives_the_moving_noise_floor(self):
+        gap = sine(0, 1.0)
+        voice = np.concatenate([gap, sine(110, 6.0), gap])
+        voice += sine(169, 8.0, 0.035)
+        notes = transcribe(voice).notes
+        self.assertEqual([note.pitch for note in notes], [45])
+        self.assertAlmostEqual(notes[0].start, 1000, delta=35)
+        self.assertAlmostEqual(notes[0].duration, 6000, delta=65)
+
     def test_loud_second_harmonic_preserves_the_quiet_fundamental(self):
         for key in (49, 57, 60, 64, 67):
             hz = 440 * 2 ** ((key - 69) / 12)
