@@ -67,6 +67,18 @@ Space로 재생·정지, ← →로 이전·다음 음, ↑ ↓로 반음, Shift
 
 **바람길**에서 **선율로 작곡하기**를 누르고, 새 창에서 **예시 가사 넣기 → 가사와 보컬 → 산조가야금과 함께 부르기 → 노래 합성** 순서로 진행하세요. 가창과 관현악 음원을 설치하면 가야금과 보컬을 따로 들어 보거나 함께 섞을 수 있습니다.
 
+## 여러 구절로 한 곡 만들기
+
+화면 위쪽 **곡 잇기**를 열고 **예시 세 구절로 시작하기**를 눌러 보세요. 바람길·잔물결·봄마중의 허밍을 차례로 분석해 서로 다른 악기와 장단으로 이어 줍니다. **이어서 듣기**로 처음부터 듣거나 구절 제목 옆 재생 버튼으로 그 구절부터 확인합니다.
+
+1. **새 구절 녹음**으로 한 번에 30초 이내로 부릅니다. 편집 중인 가락을 복사해 담을 때는 **현재 가락 담기**를 누르세요. **구절 추가**에서 오디오 파일과 `.hum.json`을 여러 개 고를 수도 있습니다. 긴 오디오는 먼저 첫 화면에서 30초 이내로 잘라 편집하세요. 여러 파일 중 하나라도 열리지 않으면 함께 고른 파일을 모두 보류합니다.
+2. 구절별로 악기·편성·장단·다음 구절 전의 쉼을 고릅니다. 화살표로 순서를 바꾸고 복제해 후렴을 반복할 수 있습니다. 각 구절 안의 원래 쉼은 유지하며 **바로 연결**은 추가로 쉬는 시간을 0으로 둡니다. 앞 구절의 악기 울림은 자연스럽게 이어집니다. 곡의 길이는 마지막 울림 1.65초를 제외하고 총 3분, 8구절, 1,200음까지입니다.
+3. 음표를 고치려면 구절 제목을 눌러 허밍 편집기로 가져옵니다. 기존 편집 내용은 필요하면 먼저 저장하세요. 음표나 믹서를 고친 뒤 **곡 잇기**를 다시 열고 원하는 구절의 **현재 가락으로 교체**를 누릅니다. 구절 목록과 허밍 편집기는 각자 실행을 취소하고 다시 적용합니다.
+4. **곡 저장**으로 `.song.json`을 저장합니다. 브라우저에서는 내려받은 파일을 확인한 뒤 확인 버튼을 누릅니다. **곡 열기**로 편집을 이어 가세요. 곡 잇기 창을 닫으면 목록은 남지만 앱을 종료하면 저장하지 않은 내용이 사라집니다.
+5. **내보내기**에서 WAV·FLAC·MP3 또는 MIDI를 선택합니다. MIDI에는 구절별 시작 표시, 빠르기와 박자, 악기 변경이 들어갑니다. 실제 국악기 소리를 전달하려면 오디오를 이용하고 음원 출처를 함께 표시하세요.
+
+곡에는 가락과 구절별 연주 설정만 들어갑니다. `.hum.json`에 포함된 목소리도 곡으로 가져오지 않습니다. 허밍 원음과 다시 비교하거나 재분석하려면 원본 오디오 또는 원음을 포함한 개별 허밍 프로젝트를 따로 보관하세요. 곡 잇기에서 바로 녹음하면 해당 원음은 남지 않습니다.
+
 ## 명령줄에서 반복하기
 
 설치본에서는 `sorieum --hum-cli`, 소스에서는 `python -m gugak`, 실행 ZIP에서는 `./Sorieum --hum-cli`로 시작합니다.
@@ -78,6 +90,10 @@ sorieum --hum-cli --project wind.hum.json -o wind.zip
 sorieum --hum-cli --project wind.hum.json --instrument haegeum --ensemble solo --rhythm none -o fiddle.flac
 sorieum --hum-cli --audio take.wav --start 5 --seconds 20 --instrument daegeum --rhythm semachi --follow --bpm 88 -o take.mp3
 sorieum --hum-cli --audio hall.wav --room --instrument haegeum -o hall.mid
+sorieum --hum-cli --example ripple --instrument haegeum -o ripple.hum.json
+sorieum --hum-cli --join wind.hum.json ripple.hum.json wind.hum.json --gap 300 --title "산책" -o walk.song.json
+sorieum --hum-cli --song walk.song.json -o walk.wav
+sorieum --hum-cli --song walk.song.json -o walk.mid
 sorieum --hum-cli --help
 ```
 

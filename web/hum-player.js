@@ -41,7 +41,8 @@ function unpack(ctx, data) {
   const frames = info.frames;
   if (
     info.rate !== 44100 ||
-    frames > 44100 * 33 ||
+    frames >
+      44100 * (info.song === true && info.buses.length === 1 ? 182 : 33) ||
     frames < 1 ||
     info.buses.length > 5 ||
     !info.buses.includes("lead") ||

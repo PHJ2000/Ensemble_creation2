@@ -311,3 +311,32 @@ export class Ribbon {
     this.canvas.width = 1;
   }
 }
+
+export function drawMelody(canvas, notes, low, high, colour) {
+  const ctx = canvas.getContext("2d");
+  const { width, height } = canvas;
+  ctx.clearRect(0, 0, width, height);
+  if (!notes.length) return;
+  const start = notes[0].start;
+  const span = notes.at(-1).start + notes.at(-1).duration - start;
+  const x = (ms) => 12 + ((ms - start) * (width - 24)) / span;
+  const y = (pitch) =>
+    height - 18 - ((pitch - low) * (height - 36)) / (high - low);
+  ctx.fillStyle = "#dde6df";
+  for (let i = 1; i < 4; i++)
+    ctx.fillRect(12 + ((width - 24) * i) / 4, 6, 2, height - 12);
+  ctx.fillStyle = colour;
+  for (const n of notes) {
+    const left = x(n.start);
+    ctx.fillRect(
+      left,
+      y(n.pitch) - 6,
+      Math.max(2, x(n.start + n.duration) - left - 3),
+      12,
+    );
+  }
+  canvas.setAttribute(
+    "aria-label",
+    notes.map((n) => name(n.pitch)).join(" · "),
+  );
+}

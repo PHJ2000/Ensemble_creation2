@@ -40,6 +40,7 @@ FILES = {
     "hum-edit.js",
     "hum-phrase.js",
     "hum-api.js",
+    "hum-song.js",
     "music-display.js",
     "hum-player.js",
     "hum.js",

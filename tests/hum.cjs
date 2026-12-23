@@ -763,3 +763,195 @@ test("room filtering is opt-in, applies to retakes and does not alter reference 
   assert.equal(await p.inputValue("#title"), updated.title);
   assert.equal(await p.isChecked("#room"), false);
 });
+
+async function songDownload(p, type = "project") {
+  if (type !== "project") await p.selectOption("#songFormat", type);
+  const pending = p.waitForEvent("download");
+  await p.click(type === "project" ? "#songSave" : "#songExport");
+  return readFile(await (await pending).path());
+}
+function songPart(p, n) {
+  return p.locator("#songList li").nth(n - 1);
+}
+async function songReady(p, n) {
+  await p.waitForFunction(
+    (n) =>
+      document.querySelectorAll("#songList li").length === n &&
+      !document.querySelector("#songControls").disabled,
+    n,
+  );
+}
+function documentFile(name, item) {
+  return {
+    name,
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(item)),
+  };
+}
+test("song assembles three hummed examples, plays a later section and round-trips audio, tempo and gaps", async (t) => {
+  const p = await pageFor(t);
+  p.setDefaultTimeout(22000);
+  await p.click("#song");
+  await p.click("#songExample");
+  await songReady(p, 3);
+  assert.equal(await p.textContent("#songState"), "미저장");
+  assert.ok((await p.textContent("#songCredits")).includes("국립국악원"));
+  assert.equal(
+    await songPart(p, 1).locator("button.songPartTitle").textContent(),
+    "바람길",
+  );
+  await p.fill("#songTitle", "산책");
+  await p.keyboard.press("Enter");
+  await p.locator('[aria-label="1번째 구절 뒤 쉼"]').selectOption("500");
+  await songReady(p, 3);
+  await p.locator('[aria-label="2번째 구절 악기"]').selectOption("ajaeng");
+  await songReady(p, 3);
+  await p.click('[aria-label="2번째 구절부터 듣기"]');
+  await p.waitForFunction(
+    () => +document.querySelector("#songCursor").value > 24000,
+  );
+  await p.click("#songToggle");
+  assert.ok(
+    await p.evaluate(() => +document.querySelector("#songCursor").max > 45000),
+  );
+  const project = JSON.parse(await songDownload(p));
+  assert.equal(project.version, "sorieum-song-1");
+  assert.equal(project.title, "산책");
+  assert.equal(project.sections.length, 3);
+  assert.equal(project.sections[0].gap, 500);
+  assert.equal(project.sections[1].score.instrument, "ajaeng");
+  assert.equal(project.sections[0].score.rhythm, "gutgeori");
+  assert.ok(!JSON.stringify(project).includes('"audio"'));
+  assert.equal(await p.textContent("#songState"), "미저장");
+  await p.click("#songNotice .confirm-save");
+  assert.equal(await p.textContent("#songState"), "저장됨");
+  const wav = await songDownload(p, "wav");
+  assert.equal(wav.subarray(0, 4).toString(), "RIFF");
+  assert.equal(
+    (await songDownload(p, "mid")).subarray(0, 4).toString(),
+    "MThd",
+  );
+  await p.click("#songClose");
+  await p.reload();
+  await p.setInputFiles("#file", documentFile("산책.song.json", project));
+  await songReady(p, 3);
+  assert.equal(await p.inputValue("#songTitle"), "산책");
+  assert.ok((await songDownload(p, "wav")).equals(wav));
+});
+test("song edits are reversible, independent of the current take, and invalidate a stale save receipt", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  const first = await project(p, true);
+  await p.click("#song");
+  await p.click("#songAdd");
+  await songReady(p, 1);
+  const shot = JSON.parse(await songDownload(p));
+  assert.equal(shot.sections[0].score.audio, undefined);
+  assert.ok(first.audio);
+  const old = await p.locator("#songNotice .confirm-save").elementHandle();
+  await p.click('[aria-label="1번째 구절 복제"]');
+  await songReady(p, 2);
+  await old.evaluate((button) => button.click());
+  assert.equal(await p.textContent("#songState"), "미저장");
+  await p.locator('[aria-label="1번째 구절 악기"]').selectOption("danso");
+  await songReady(p, 2);
+  await p.click('[aria-label="1번째 구절 뒤로"]');
+  await songReady(p, 2);
+  const patches = () =>
+    p
+      .locator('select[aria-label$="구절 악기"]')
+      .evaluateAll((items) => items.map((el) => el.value));
+  assert.deepEqual(await patches(), ["haegeum", "danso"]);
+  await p.click("#songUndo");
+  assert.deepEqual(await patches(), ["danso", "haegeum"]);
+  await p.click("#songRedo");
+  assert.deepEqual(await patches(), ["haegeum", "danso"]);
+  await p.click('[aria-label="1번째 구절 삭제"]');
+  await songReady(p, 1);
+  await p.click("#songClose");
+  assert.deepEqual(await project(p, true), first);
+  await p.click("#song");
+  assert.deepEqual(await patches(), ["danso"]);
+  await songPart(p, 1).locator(".songPartTitle").click();
+  await waitForTake(p);
+  await p.click('[data-patch="piri"]');
+  await p.click("#song");
+  await p.getByText("현재 가락으로 교체", { exact: true }).click();
+  await songReady(p, 1);
+  assert.deepEqual(await patches(), ["piri"]);
+});
+test("song appends a fresh virtual mic take, releases capture and fits narrow screens", async (t) => {
+  const p = await pageFor(t, 360, virtualMic);
+  await p.click("#song");
+  await p.click("#songRecord");
+  await p.waitForSelector("#start:enabled");
+  await p.selectOption("#liveInstrument", "danso");
+  await p.click("#start");
+  await p.waitForTimeout(830);
+  await p.click("#start");
+  await songReady(p, 1);
+  assert.ok(
+    await p.evaluate(() =>
+      window.fake.tracks.every((t) => t.readyState === "ended"),
+    ),
+  );
+  const project = JSON.parse(await songDownload(p));
+  assert.equal(project.sections[0].score.instrument, "danso");
+  assert.equal(project.sections[0].score.notes[0].pitch, 57);
+  assert.equal(project.sections[0].score.audio, undefined);
+  for (const width of [320, 390, 730, 1080]) {
+    await p.setViewportSize({ width, height: 840 });
+    assert.ok(
+      await p.evaluate(() =>
+        [
+          document.documentElement,
+          ...document.querySelectorAll("#songDialog,#songList,#songList li"),
+        ].every((el) => el.scrollWidth <= el.clientWidth + 1),
+      ),
+      String(width),
+    );
+  }
+});
+test("song import is all-or-nothing, drops embedded recordings and rejects bad or cancelled replacements", async (t) => {
+  const p = await pageFor(t);
+  await example(p, "ripple");
+  const clip = await project(p, true);
+  const requests = [];
+  p.on("request", (r) => {
+    if (r.method() === "POST" && r.url().includes("/api/hum/"))
+      requests.push(r.postData());
+  });
+  await p.click("#song");
+  const ok = documentFile("가락.hum.json", clip);
+  await p.setInputFiles("#songFiles", [ok, ok]);
+  await songReady(p, 2);
+  assert.ok(!requests.some((value) => value.includes('"audio"')));
+  const before = JSON.parse(await songDownload(p));
+  const bad = documentFile("손상.hum.json", { ...clip, notes: [] });
+  await p.setInputFiles("#songFiles", [ok, bad]);
+  await p.waitForSelector("#songNotice.problem");
+  assert.equal(await p.locator("#songList li").count(), 2);
+  await p.setInputFiles(
+    "#songInput",
+    documentFile("손상.song.json", { ...before, sections: [{ score: clip }] }),
+  );
+  await p.waitForFunction(() =>
+    document.querySelector("#songNotice").textContent.includes("원음"),
+  );
+  assert.deepEqual(JSON.parse(await songDownload(p)), before);
+  const delayed = {};
+  const started = new Promise((r) => (delayed.ready = r));
+  const finish = new Promise((r) => (delayed.finish = r));
+  await p.route("**/api/hum/song/check", async (route) => {
+    delayed.ready();
+    await finish;
+    await route.continue().catch(() => {});
+  });
+  await p.click('[aria-label="1번째 구절 복제"]');
+  await started;
+  await p.click("#songClose");
+  await p.click("#song");
+  delayed.finish();
+  await songReady(p, 2);
+  assert.deepEqual(JSON.parse(await songDownload(p)), before);
+});

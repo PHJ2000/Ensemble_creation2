@@ -1564,3 +1564,338 @@ body.over:after {
     font-size: 0.8rem;
   }
 }
+
+.songLink {
+  color: var(--pine);
+  background: var(--foam);
+  border-color: transparent;
+}
+.songLink.pending::after {
+  content: "";
+  border-radius: 50%;
+  background: var(--terra);
+  width: 7px;
+  height: 7px;
+}
+#songDialog {
+  width: min(795px, 96vw);
+  padding: 24px 28px;
+  overscroll-behavior: contain;
+}
+#songDialog .dialogTitle {
+  margin-bottom: 7px;
+}
+#songDialog fieldset {
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.songActions,
+.songInfo,
+.songHistory,
+.songOutput,
+.songPartControls {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.songActions {
+  margin-top: 18px;
+}
+#songLoad,
+#songPreview,
+#songFormat,
+.songPartActions {
+  margin-left: auto;
+}
+#songEmpty {
+  border: 1px dashed #b8ccc1;
+  background: var(--paper);
+  border-radius: 15px;
+  margin-top: 19px;
+  padding: 34px 16px;
+  text-align: center;
+}
+#songEmpty b {
+  font: 700 1.28rem var(--serif);
+}
+#songEmpty p {
+  margin: 7px auto;
+}
+.songInfo {
+  margin: 22px auto 9px;
+}
+#songTitle {
+  flex: 1;
+  min-width: 120px;
+  max-width: 100%;
+  font-size: 1.2rem;
+  font-weight: 700;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 1px;
+}
+#songState,
+#songDuration,
+.songPartHead small {
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  font-size: 0.85rem;
+}
+#songState {
+  color: var(--terra);
+  margin: 0 6px;
+}
+#songList {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+#songList li {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 12px;
+  padding: 8px 14px 12px;
+  margin-bottom: 7px;
+}
+#songList li:last-child {
+  margin-bottom: 0;
+}
+#songList li.playing {
+  background: #edf7f0;
+  border-color: #508476;
+}
+#songList canvas {
+  display: block;
+  height: 34px;
+  width: 100%;
+  margin: 0 auto 8px;
+}
+#songList .square {
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+}
+.songPartHead {
+  gap: 4px;
+}
+.songPartHead b {
+  font-size: 0.81rem;
+  color: var(--pine);
+  font-variant-numeric: tabular-nums;
+}
+.songPartTitle {
+  min-width: 0;
+  overflow: hidden;
+  justify-content: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: break-all;
+}
+.songPartHead small {
+  white-space: nowrap;
+}
+.songPartActions {
+  gap: 2px;
+}
+.songPartActions button:first-child svg,
+.songPartActions button:nth-child(2) svg {
+  transform: rotate(90deg);
+}
+#songList select {
+  width: auto;
+  flex: 1 1 94px;
+  font-size: 0.88rem;
+  min-width: 0;
+  min-height: 34px;
+  padding: 3px 20px 3px 8px;
+}
+.songPartControls button.link {
+  font-size: 0.85rem;
+  margin-left: auto;
+}
+#songAudio {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 10px;
+  padding: 4px 12px 4px 4px;
+  color: var(--forest);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88rem;
+  background: var(--foam);
+  margin-top: 10px;
+}
+#songCursor {
+  min-width: 0;
+  flex: 1;
+}
+#songClock,
+#songEnd {
+  min-width: 4em;
+  text-align: center;
+}
+#songFormat {
+  width: auto;
+  min-width: 78px;
+}
+.songOutput {
+  padding-top: 14px;
+  margin: 15px auto 8px;
+  border-top: 1px solid var(--line);
+}
+#songCredits {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+  color: var(--sub);
+  margin-top: 8px;
+}
+#songDialog details summary {
+  font-size: 0.87rem;
+  color: var(--sub);
+}
+#songNotice,
+#songBusy {
+  margin-top: 10px;
+  position: sticky;
+  bottom: 0;
+  overflow-wrap: anywhere;
+  background: var(--foam);
+  color: var(--pine);
+  border-radius: 10px;
+  font-size: 0.92rem;
+  padding: 12px;
+}
+#songNotice.problem {
+  background: #fbf0e8;
+  color: #a33c22;
+}
+#songNotice button {
+  margin: 8px 5px 0 0;
+}
+#songBusy:not([hidden]) + #songNotice {
+  display: none;
+}
+@media (max-width: 1150px) {
+  .headerActions .private {
+    display: none;
+  }
+}
+@media (max-width: 840px) {
+  .mast {
+    gap: 15px;
+  }
+  .headerActions button {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .headerActions #open svg {
+    display: none;
+  }
+  nav {
+    gap: 12px;
+  }
+}
+@media (max-width: 720px) {
+  .mast {
+    height: auto;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 9px;
+  }
+  nav {
+    width: 100%;
+    order: 3;
+    height: 40px;
+    gap: 22px;
+  }
+  #songDialog {
+    padding: 17px 14px;
+  }
+  .songActions button,
+  .songOutput button,
+  .songHistory button:not(.square) {
+    font-size: 0.86rem;
+    min-height: 38px;
+    padding: 0 9px;
+    gap: 4px;
+  }
+  #songList li {
+    padding: 7px 9px 10px;
+  }
+  .songPartControls {
+    gap: 5px;
+  }
+  .songPartHead {
+    flex-wrap: wrap;
+  }
+  .songPartTitle {
+    max-width: calc(100% - 119px);
+  }
+  .songPartHead small {
+    margin-left: auto;
+  }
+  .songPartActions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  #songList .songPartActions button {
+    width: auto;
+    flex: 1;
+    border: 1px solid var(--line);
+  }
+  .songPartControls select {
+    flex: 1 1 40%;
+  }
+  #songList canvas {
+    height: 27px;
+    margin: 4px auto;
+  }
+  #songList {
+    max-height: 44vh;
+  }
+  #songTitle {
+    flex-basis: 100%;
+  }
+  #songState {
+    margin-left: 0;
+  }
+  .songPartControls button.link {
+    margin: 0 auto;
+  }
+  #songFormat {
+    padding-left: 4px;
+  }
+}
+@media (max-width: 420px) {
+  .headerActions #song svg,
+  .songOutput button svg,
+  .songActions button svg {
+    display: none;
+  }
+  .headerActions button {
+    padding: 0 5px;
+  }
+  .songActions button {
+    flex: 1 1 43%;
+  }
+  .songHistory {
+    gap: 3px;
+  }
+  #songClear svg,
+  #songPreview svg {
+    display: none;
+  }
+  .songOutput {
+    gap: 4px;
+  }
+  #songFormat {
+    max-width: 83px;
+  }
+}

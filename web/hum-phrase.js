@@ -2,39 +2,11 @@
 // Only the extracted notes survive this dialog. Both auditions use the same
 // sampler and mix as the full editor, separate from its current playhead.
 import { $, press } from "./ui.js";
-import { request } from "./hum-api.js";
+import { parse, request } from "./hum-api.js";
+import { drawMelody } from "./hum-roll.js";
 import { noteName } from "./music-display.js";
 import { readFile, Transport } from "./hum-player.js";
 import { fitPhrase } from "./hum-edit.js";
-
-function draw(canvas, notes, low, high, colour) {
-  const ctx = canvas.getContext("2d");
-  const { width, height } = canvas;
-  ctx.clearRect(0, 0, width, height);
-  if (!notes.length) return;
-  const start = notes[0].start;
-  const span = notes.at(-1).start + notes.at(-1).duration - start;
-  const x = (ms) => 12 + ((ms - start) * (width - 24)) / span;
-  const y = (pitch) =>
-    height - 18 - ((pitch - low) * (height - 36)) / (high - low);
-  ctx.fillStyle = "#dde6df";
-  for (let i = 1; i < 4; i++)
-    ctx.fillRect(12 + ((width - 24) * i) / 4, 6, 2, height - 12);
-  ctx.fillStyle = colour;
-  for (const n of notes) {
-    const left = x(n.start);
-    ctx.fillRect(
-      left,
-      y(n.pitch) - 6,
-      Math.max(2, x(n.start + n.duration) - left - 3),
-      12,
-    );
-  }
-  canvas.setAttribute(
-    "aria-label",
-    notes.map((n) => noteName(n.pitch)).join(" · "),
-  );
-}
 
 export class PhraseEditor {
   constructor(mic, apply, describeError) {
@@ -176,13 +148,12 @@ export class PhraseEditor {
     try {
       const input = await getInput();
       if (!this.active(session)) return;
-      const response = await request(
+      const result = await parse(
         "listen",
         { audio: input.audio, ...this.settings },
         session.signal,
         3,
       );
-      const result = await response.json();
       if (!this.active(session)) return;
       this.take = result.score.notes;
       this.clipped = result.clipped;
@@ -227,8 +198,8 @@ export class PhraseEditor {
     const pitches = old.concat(next).map((n) => n.pitch);
     const lo = Math.min(...pitches) - 1,
       hi = Math.max(...pitches) + 1;
-    draw($("oldLine"), old, lo, hi, "#237363");
-    draw($("newLine"), next, lo, hi, "#b3482c");
+    drawMelody($("oldLine"), old, lo, hi, "#237363");
+    drawMelody($("newLine"), next, lo, hi, "#b3482c");
     $("replacement").hidden = !this.candidate;
     $("phraseApply").disabled = !this.candidate;
   }

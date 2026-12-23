@@ -23,6 +23,7 @@
         </nav>
         <div class="row headerActions">
           <span class="private">내 기기에서만 처리</span>
+          <button id="song" class="songLink" data-icon="layers">곡 잇기</button>
           <button id="open" class="quiet" data-icon="folder">열기</button>
           <button
             id="help"
@@ -53,7 +54,7 @@
               <button class="green" id="mic" data-icon="mic">허밍 녹음</button>
               <button id="upload" data-icon="folder">파일 불러오기</button>
             </div>
-            <span class="limit">최대 30초 · 반주 없이 한 목소리로</span>
+            <span class="limit">한 구절 30초 · 곡 잇기로 최대 3분까지</span>
           </div>
         </section>
         <section class="examples" aria-labelledby="exampleHeading">
@@ -452,6 +453,123 @@
       >
       <button id="credits" class="link">악기별 출처</button>
     </footer>
+    <dialog id="songDialog" aria-labelledby="songHeading">
+      <div class="dialogTitle">
+        <h2 id="songHeading">곡 잇기</h2>
+        <button
+          class="square quiet"
+          id="songClose"
+          data-icon="close"
+          title="곡 잇기 닫기"
+        ></button>
+      </div>
+      <p>
+        한 번에 30초씩 불러 최대 8구절, 3분까지 이어요. 음표와 연주 설정만 담고
+        목소리는 저장하지 않아요.
+      </p>
+      <fieldset id="songControls">
+        <div class="row songActions">
+          <button class="green" id="songAdd" data-icon="plus">
+            현재 가락 담기
+          </button>
+          <button id="songRecord" data-icon="mic">새 구절 녹음</button>
+          <button id="songFile" data-icon="folder">구절 추가</button>
+          <input
+            hidden
+            id="songFiles"
+            type="file"
+            multiple
+            accept="audio/*,.m4a,.flac,.ogg,.wav,.mp3,.webm,.json"
+          />
+          <button id="songLoad" class="quiet" data-icon="folder">
+            곡 열기
+          </button>
+          <input hidden id="songInput" type="file" accept=".json" />
+        </div>
+        <div id="songEmpty">
+          <b>첫 구절을 넣어 보세요</b>
+          <p>
+            녹음 파일이나 편집한 허밍 프로젝트(.hum.json)도 추가할 수 있어요.
+          </p>
+          <button id="songExample" class="link" data-icon="play">
+            예시 세 구절로 시작하기
+          </button>
+        </div>
+        <div id="songWork" hidden>
+          <div class="row songInfo">
+            <input
+              id="songTitle"
+              maxlength="64"
+              aria-label="전체 곡 제목"
+              placeholder="곡 제목"
+            />
+            <span id="songState"></span>
+            <span id="songDuration"></span>
+          </div>
+          <ol id="songList" aria-label="구절 순서"></ol>
+          <div class="row songHistory">
+            <button
+              id="songUndo"
+              data-icon="undo"
+              title="곡 잇기 실행 취소"
+              class="quiet square"
+            ></button>
+            <button
+              id="songRedo"
+              data-icon="redo"
+              title="곡 잇기 다시 실행"
+              class="quiet square"
+            ></button>
+            <button id="songClear" class="quiet" data-icon="trash">
+              새 곡
+            </button>
+            <button id="songPreview" class="green" data-icon="play">
+              이어서 듣기
+            </button>
+          </div>
+          <div id="songAudio" class="row" hidden>
+            <button
+              id="songToggle"
+              class="square quiet"
+              title="전체 곡 재생"
+              data-icon="play"
+            ></button>
+            <output id="songClock" aria-live="off">0:00.0</output>
+            <input
+              type="range"
+              id="songCursor"
+              aria-label="전체 곡 재생 위치"
+              min="0"
+              max="1"
+              step="1"
+              value="0"
+            />
+            <span id="songEnd" title="마지막 울림 포함"></span>
+          </div>
+          <div class="row songOutput">
+            <button id="songSave" data-icon="save">곡 저장</button>
+            <select id="songFormat" aria-label="전체 곡 내보내기 형식">
+              <option value="wav">WAV</option>
+              <option value="flac">FLAC</option>
+              <option value="mp3">MP3</option>
+              <option value="mid">MIDI</option>
+            </select>
+            <button id="songExport" data-icon="export">내보내기</button>
+          </div>
+          <details>
+            <summary>저장 방법과 음원 출처</summary>
+            <p>
+              곡 저장은 다시 편집할 수 있는 .song.json 파일을 만듭니다.
+              내보내기는 전체 연주만 저장합니다. 공유할 때 아래 출처를 함께 적어
+              주세요.
+            </p>
+            <div id="songCredits"></div>
+          </details>
+        </div>
+      </fieldset>
+      <p id="songBusy" hidden role="status"></p>
+      <div id="songNotice" hidden role="status"></div>
+    </dialog>
     <dialog id="phraseDialog" aria-labelledby="phraseTitle">
       <div class="dialogTitle">
         <h2 id="phraseTitle">한 구절 다시 부르기</h2>

@@ -24,3 +24,32 @@ export async function request(path, data, signal, retries = 0) {
   }
   return res;
 }
+
+export const tunes = {
+  wind: ["바람길", "gayageum", "group", "gutgeori"],
+  ripple: ["잔물결", "haegeum", "solo", "none"],
+  spring: ["봄마중", "daegeum", "group", "semachi"],
+};
+
+export async function parse(...args) {
+  return (await request(...args)).json();
+}
+
+export async function readProject(file) {
+  if (file.size > 2 * 1024 * 1024) throw Error("size");
+  try {
+    return JSON.parse(await file.text());
+  } catch {
+    throw Error("settings");
+  }
+}
+
+export async function loadExample(key, signal) {
+  const data = await (await request("example/" + key, null, signal)).blob();
+  return Sori.decode(data);
+}
+
+export function arrangeExample(score, key) {
+  const [, instrument, ensemble, rhythm] = tunes[key];
+  Object.assign(score, { instrument, ensemble, rhythm });
+}

@@ -7,7 +7,15 @@ for (const el of all("[data-icon]")) {
     el.setAttribute("aria-label", el.title);
 }
 import { Transport, Preview, readFile, drawEnvelope } from "./hum-player.js";
-import { request } from "./hum-api.js";
+import {
+  parse,
+  request,
+  tunes,
+  readProject,
+  loadExample,
+  arrangeExample,
+} from "./hum-api.js";
+import { SongEditor, SONG_VERSION } from "./hum-song.js";
 import { time, clamp, noteName as name } from "./music-display.js";
 import { Ribbon } from "./hum-roll.js";
 import {
@@ -53,11 +61,6 @@ const labels = {
   metal: "징과 꽹과리",
   hum: "허밍 원음",
 };
-const tunes = {
-  wind: ["바람길", "gayageum", "group", "gutgeori"],
-  ripple: ["잔물결", "haegeum", "solo", "none"],
-  spring: ["봄마중", "daegeum", "group", "semachi"],
-};
 const defaults = {
   lead: 95,
   reply: 67,
@@ -80,7 +83,6 @@ function describeError(e) {
 function fail(e) {
   if (e?.name !== "AbortError") message(describeError(e), true);
 }
-const parse = async (path, data) => await (await request(path, data)).json();
 const copy = (value) => structuredClone(value);
 const validNumber = (id, min, max, mul = 1) => {
   const v = $(id).valueAsNumber;
@@ -208,6 +210,28 @@ const ribbon = new Ribbon(
 const mic = new Microphone((raw) => {
   receive(raw, "나의 허밍");
 }, fail);
+
+const song = new SongEditor({
+  mic,
+  shortNames,
+  describeError,
+  detectionSettings,
+  current: () => score,
+  edit: (part) => {
+    if (!leave()) return false;
+    display(copy(part), null, true, false);
+    message("음표를 고친 뒤 곡 잇기에서 해당 구절을 현재 가락으로 교체하세요.");
+    return true;
+  },
+});
+function openSong() {
+  player.pause();
+  pendingPlay = false;
+  song.show();
+}
+$("song").onclick = () => {
+  if (!lock) openSong();
+};
 
 const phrases = new PhraseEditor(
   mic,
@@ -369,10 +393,7 @@ async function receive(input, title, tune = "", retry = false) {
       );
     } else {
       if (input.instrument) data.score.instrument = input.instrument;
-      if (tune) {
-        const [, instrument, ensemble, rhythm] = tunes[tune];
-        Object.assign(data.score, { instrument, ensemble, rhythm });
-      }
+      if (tune) arrangeExample(data.score, tune);
       display(data.score, input, Boolean(tune));
     }
     if (input.interrupted && !retry)
@@ -395,8 +416,7 @@ async function example(key) {
   player.pause();
   setBusy("예시 허밍을 불러오고 있어요");
   try {
-    const data = await (await request("example/" + key)).blob();
-    const input = await Sori.decode(data);
+    const input = await loadExample(key);
     await receive(input, tunes[key][0], key);
   } catch (e) {
     fail(e);
@@ -411,12 +431,11 @@ async function read(file, ask = true) {
   setBusy("파일을 열고 있어요");
   try {
     if (file.name.toLowerCase().endsWith(".json")) {
-      if (file.size > 2 * 1024 * 1024) throw Error("size");
-      let data;
-      try {
-        data = JSON.parse(await file.text());
-      } catch {
-        throw Error("settings");
+      const data = await readProject(file);
+      if (data?.version === SONG_VERSION) {
+        openSong();
+        await song.load(data);
+        return;
       }
       if (data?.version === "sorieum-studio-1")
         throw Error("작곡 스튜디오에서 이 프로젝트를 열어 주세요.");
@@ -1027,7 +1046,7 @@ $("toStudio").onclick = () => {
   }
 };
 window.addEventListener("beforeunload", (e) => {
-  if (dirty() || mic.recording || unheard) {
+  if (dirty() || song.dirty || mic.recording || unheard) {
     e.preventDefault();
     e.returnValue = "";
   }
