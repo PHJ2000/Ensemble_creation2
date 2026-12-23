@@ -146,6 +146,83 @@ test("manual note, expression, split, merge, undo and file round-trip", async (t
   );
   assert.equal(await p.locator("#retry").isVisible(), false);
 });
+test("reopening a project preserves the exact saved hum, including loud samples", async (t) => {
+  const p = await pageFor(t);
+  await example(p, "wind");
+  const saved = await project(p, true);
+  const wav = Buffer.from(saved.audio, "base64");
+  // Include both limits, including -32768 from a signed PCM recorder.
+  wav.writeInt16LE(-32768, 44);
+  wav.writeInt16LE(32767, 46);
+  saved.audio = wav.toString("base64");
+  for (let pass = 0; pass < 2; pass++) {
+    await p.click("#back");
+    await p.setInputFiles("#file", {
+      name: "바람길.hum.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(saved)),
+    });
+    await waitForTake(p);
+    const again = await project(p, true);
+    assert.ok(again.audio === saved.audio);
+    assert.ok(wav.equals(await download(p, "original")));
+    assert.deepEqual(again.notes, saved.notes);
+  }
+});
+test("selecting a saved clip preserves every signed 16-bit sample", async (t) => {
+  const p = await pageFor(t);
+  const unchanged = await p.evaluate(async () => {
+    const pcm = Float32Array.from(
+      { length: 65536 },
+      (_, i) => (i - 32768) / 32768,
+    );
+    const packed = Sori.pack(pcm);
+    const restored = await Sori.restore(packed.audio);
+    const clip = Sori.pack(restored.samples.slice(0, -1));
+    const view = new DataView(await clip.blob.arrayBuffer(), 44);
+    return (
+      restored.samples.every((v, i) => v === pcm[i]) &&
+      clip.samples.every((_, i) => view.getInt16(i * 2, true) === i - 32768)
+    );
+  });
+  assert.equal(unchanged, true);
+});
+test("project audio keeps its size limits and converts other WAV rates", async (t) => {
+  const p = await pageFor(t);
+  const results = await p.evaluate(async () => {
+    const rejected = [];
+    const short = Sori.pack(new Float32Array(200)).audio;
+    const long = Sori.pack(new Float32Array(30 * Sori.rate + 512)).audio;
+    for (const audio of [null, "a".repeat(2097153), "???", short, long]) {
+      try {
+        await Sori.restore(audio);
+      } catch (error) {
+        rejected.push(error.message);
+      }
+    }
+    const { blob } = Sori.pack(new Float32Array(11025).fill(0.5));
+    const data = new DataView(await blob.arrayBuffer());
+    data.setUint32(24, 11025, true);
+    data.setUint32(28, 22050, true);
+    const input = btoa(String.fromCharCode(...new Uint8Array(data.buffer)));
+    const restored = await Sori.restore(input);
+    const header = new DataView(await restored.blob.arrayBuffer());
+    return {
+      rejected,
+      rate: header.getUint32(24, true),
+      length: restored.samples.length,
+    };
+  });
+  assert.deepEqual(results.rejected, [
+    "settings",
+    "settings",
+    "wav",
+    "length",
+    "length",
+  ]);
+  assert.equal(results.rate, 22050);
+  assert.ok(Math.abs(results.length - 22050) <= 2);
+});
 test("stereo, MIDI, MP3 and FLAC, default files exclude the original", async (t) => {
   const p = await pageFor(t);
   await example(p);

@@ -423,9 +423,7 @@ async function read(file, ask = true) {
       if (data?.version === "sorieum-1")
         throw Error("녹음실에서 이 프로젝트를 열어 주세요.");
       const incoming = await parse("check", { score: data });
-      const input = data.audio
-        ? await Sori.decode(Sori.unpack(data.audio))
-        : null;
+      const input = data.audio ? await Sori.restore(data.audio) : null;
       if (
         input &&
         Math.abs(

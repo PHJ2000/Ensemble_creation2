@@ -1,14 +1,15 @@
 "use strict";
 (() => {
   const rate = 22050;
-  function pack(samples) {
-    const view = new DataView(new ArrayBuffer(44 + 2 * samples.length));
+  const headerSize = 44;
+  function header(length) {
+    const view = new DataView(new ArrayBuffer(headerSize));
     const chars = (at, text) =>
       [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
     const u16 = (at, n) => view.setUint16(at, n, true);
     const u32 = (at, n) => view.setUint32(at, n, true);
     chars(0, "RIFF");
-    u32(4, view.byteLength - 8);
+    u32(4, headerSize + 2 * length - 8);
     chars(8, "WAVEfmt ");
     u32(16, 16);
     u16(20, 1);
@@ -18,15 +19,20 @@
     u16(32, 2);
     u16(34, 16);
     chars(36, "data");
-    u32(40, 2 * samples.length);
+    u32(40, 2 * length);
+    return new Uint8Array(view.buffer);
+  }
+  function pack(samples) {
+    const bytes = new Uint8Array(headerSize + 2 * samples.length);
+    bytes.set(header(samples.length));
+    const view = new DataView(bytes.buffer);
     for (let j = 0; j < samples.length; j++)
       view.setInt16(
-        44 + 2 * j,
-        Math.round(Math.min(1, Math.max(-1, samples[j])) * 32767),
+        headerSize + 2 * j,
+        Math.max(-32768, Math.min(32767, Math.round(samples[j] * 32768))),
         true,
       );
     let data = "";
-    const bytes = new Uint8Array(view.buffer);
     for (let i = 0; i < bytes.length; i += 16384)
       data += String.fromCharCode(...bytes.subarray(i, i + 16384));
     return {
@@ -54,11 +60,32 @@
     }
     return pack(mono);
   }
-  function unpack(base64) {
-    if (typeof base64 !== "string" || base64.length > 2097152)
+  async function restore(audio) {
+    if (typeof audio !== "string" || audio.length > 2097152)
       throw Error("settings");
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    return new Blob([bytes], { type: "audio/wav" });
+    let raw;
+    try {
+      raw = atob(audio);
+    } catch {
+      throw Error("wav");
+    }
+    const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+    const blob = new Blob([bytes], { type: "audio/wav" });
+    // Preserve the exact PCM saved by pack(). Re-quantizing on each open
+    // gradually erodes loud samples. Other formats still go through decode.
+    const length = (bytes.length - headerSize) / 2;
+    if (
+      !Number.isInteger(length) ||
+      length < 0.3 * rate ||
+      length > 30 * rate ||
+      !header(length).every((value, i) => bytes[i] === value)
+    )
+      return decode(blob);
+    const view = new DataView(bytes.buffer, headerSize);
+    const samples = new Float32Array(length);
+    for (let i = 0; i < length; i++)
+      samples[i] = view.getInt16(i * 2, true) / 32768;
+    return { audio: btoa(raw), blob, samples };
   }
   function download(blob, name) {
     const link = document.createElement("a");
@@ -152,6 +179,6 @@
     }
   }
   Object.assign(globalThis, {
-    Sori: { pack, decode, unpack, download, Recorder, rate },
+    Sori: { pack, decode, restore, download, Recorder, rate },
   });
 })();

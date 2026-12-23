@@ -301,16 +301,9 @@ import { openStudio } from "./studio-session.js";
         { project: saved.project, version: saved.version, audio: saved.audio },
         signal,
       );
-      const blob = Sori.unpack(saved.audio);
-      const decoded = await Sori.decode(blob);
+      const decoded = await Sori.restore(saved.audio);
       signal.throwIfAborted();
-      setProject(
-        { ...decoded, blob, audio: saved.audio },
-        p,
-        "",
-        saved.name.slice(0, 90),
-        false,
-      );
+      setProject(decoded, p, "", saved.name.slice(0, 90), false);
       $("mode").value = p.mode;
     });
   }
