@@ -178,7 +178,8 @@ from app import app
 from studio.examples import example
 from studio.interchange import midi
 import onnxruntime
-from gugak.play import source,INDEX
+from gugak.catalog import INDEX
+from gugak.sampler import source
 assert app.test_client().get('/healthz').status_code==200
 assert all(len(source(k)) for k in INDEX)
 assert midi(example('dawn')).startswith(b'MThd')

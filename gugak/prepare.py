@@ -7,7 +7,6 @@ no network operations. See bank/CREDITS.md for file names and attribution.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
@@ -16,14 +15,9 @@ import soundfile as sf
 import soxr
 from scipy.signal import butter, sosfilt
 
-BANK = Path(__file__).with_name("bank")
-RATE = 32000
+from .bank_info import BANK, RATE, digest
+
 CREDIT = "국립국악원 국악기 디지털 음원 · 단음 (2018년 개편 · 2020년 전용 누리집 공개) · 공공누리 제1유형 · 발췌 및 가공"
-
-
-def digest(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def center(mono, root):

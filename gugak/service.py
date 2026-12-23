@@ -140,7 +140,7 @@ def export(kind):
 def monitor():
     from studio.score import choice
 
-    from .play import monitor_bank
+    from .sampler import monitor_bank
 
     return Response(
         monitor_bank(choice(body().get("instrument"), RANGES, "악기")),

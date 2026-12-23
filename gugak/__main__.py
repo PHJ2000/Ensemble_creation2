@@ -18,7 +18,8 @@ from .catalog import INDEX, RANGES
 from .example import TUNES, example
 from .export import FORMATS, archive, audio, midi, project
 from .listen import transcribe
-from .play import perform, source
+from .play import perform
+from .sampler import source
 from .score import RHYTHMS, Score, ScoreError
 
 

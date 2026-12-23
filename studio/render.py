@@ -6,7 +6,6 @@ import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from random import Random
 
@@ -14,7 +13,8 @@ import numpy as np
 from scipy import signal
 
 from .arrange import arrange
-from .samples import Sampler, manifest, seat
+from .dsp import protect, put, room, seat
+from .samples import Sampler, manifest
 from .score import CHANNELS, SR, ScoreError, Song
 from .vocal import REQUIRED, Singer, phrases
 
@@ -42,36 +42,6 @@ def asset_dir():
     return Path(os.environ.get("SORIEUM_ASSETS", default)).expanduser()
 
 
-@lru_cache(maxsize=4)
-def room(style):
-    """A fixed stereo impulse with early reflections and a damped, diffuse tail."""
-    seconds = {"chamber": 1.24, "film": 2.17, "motion": 1.84}[style]
-    rng = np.random.default_rng(1707)
-    t = np.arange(round(SR * seconds)) / SR
-    impulse = np.zeros((len(t), 2), np.float32)
-    for ch in range(2):
-        noise = rng.normal(0, 1, len(t))
-        decay = np.exp(-6.91 * t / seconds) * np.clip((t - 0.03) / 0.042, 0, 1)
-        taps = (
-            signal.sosfilt(
-                signal.butter(2, (180, 6900), "bandpass", fs=SR, output="sos"), noise
-            )
-            * decay
-        )
-        taps *= 0.8 / np.linalg.norm(taps)
-        for delay, gain in ((0.021, 0.38), (0.033, -0.25), (0.048, 0.2), (0.064, 0.16)):
-            taps[round((delay + 0.003 * ch) * SR)] += gain
-        impulse[:, ch] = taps
-    return impulse
-
-
-def put(target, signal_, offset):
-    first = max(0, offset)
-    stop = min(len(target), offset + len(signal_))
-    if first < stop:
-        target[first:stop] += signal_[first - offset : stop - offset]
-
-
 def ambience(stem, bus, song):
     if song.space:
         amount = SEND[bus] * song.space / 133
@@ -92,14 +62,6 @@ def gains(level, solo):
         [value * min(1, 1 - level.pan / 100), value * min(1, 1 + level.pan / 100)],
         dtype="float32",
     )
-
-
-def protect(data):
-    # This same transfer function is used on the browser's live mixer.
-    peaks = np.abs(data) > 0.82
-    x = data[peaks]
-    data[peaks] = np.sign(x) * (0.82 + 0.16 * np.tanh((np.abs(x) - 0.82) / 0.16))
-    return data
 
 
 @dataclass

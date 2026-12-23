@@ -15,6 +15,7 @@ import soxr
 from scipy import signal
 
 from .arrange import PATCHES
+from .dsp import seat
 from .score import SR, ScoreError
 
 CREDIT = "Versilian Studios Chamber Orchestra 2 · Community Edition (CC0)"
@@ -75,18 +76,6 @@ def manifest():
     return tuple(
         Sample(*spec) for spec in json.loads(MANIFEST.read_text(encoding="utf-8"))
     )
-
-
-def seat(x, pan, width=0.64):
-    angle = (1 + pan) * math.pi * 0.25
-    if x.ndim == 1:
-        mid, side = x, 0
-    else:
-        mid = (x[:, 0] + x[:, 1]) * 0.5
-        side = (x[:, 0] - x[:, 1]) * (0.5 * width)
-    return np.column_stack(
-        ((mid + side) * math.cos(angle), (mid - side) * math.sin(angle))
-    ).astype("float32", copy=False)
 
 
 def normalized(data, patch):
@@ -184,7 +173,7 @@ class Sampler:
             # lazily keeps the sound libraries independent at startup.
             from gugak.arrange import Event
             from gugak.catalog import PLUCKED
-            from gugak.play import voice
+            from gugak.sampler import voice
 
             note = e.note
             key = e.patch

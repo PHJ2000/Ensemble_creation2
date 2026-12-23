@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-BANK = Path(__file__).with_name("bank")
+from .bank_info import BANK
+
 INDEX = json.loads((BANK / "index.json").read_text(encoding="utf8"))
 
 # Useful registers of these sampled patches, not limits on a live player.

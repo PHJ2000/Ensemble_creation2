@@ -24,7 +24,8 @@ from gugak.catalog import INDEX, LICENSE, RANGES
 from gugak.example import TUNES, example
 from gugak.export import archive, audio, midi, preview, project
 from gugak.listen import Tone, transcribe
-from gugak.play import TAIL, monitor_bank, perform, source, voice
+from gugak.play import TAIL, perform
+from gugak.sampler import monitor_bank, source, voice
 from gugak.score import DRUMS, Score
 from gugak.service import SLOTS
 from process_audio import RATE, AudioError
