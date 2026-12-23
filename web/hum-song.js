@@ -23,7 +23,12 @@ import { drawMelody } from "./hum-roll.js";
 import { time } from "./music-display.js";
 
 export const SONG_VERSION = "sorieum-song-1";
-const empty = () => ({ version: SONG_VERSION, title: "나의 곡", sections: [] });
+const defaultTitle = "나의 곡";
+const empty = () => ({
+  version: SONG_VERSION,
+  title: defaultTitle,
+  sections: [],
+});
 const bytes = (value) => JSON.stringify(value);
 const groups = { solo: "독주", pair: "두 악기", group: "소합주" };
 const rhythms = {
@@ -95,9 +100,12 @@ export class SongEditor {
       if (!this.leave()) return;
       this.reset(empty());
     };
+    // Reflect typing immediately but keep each completed edit as one undo step.
+    $("songTitle").oninput = () => this.status();
     $("songTitle").onchange = () => {
-      const title = $("songTitle").value.trim() || "나의 곡";
-      this.change({ ...this.state, title });
+      const title = this.title;
+      $("songTitle").value = title;
+      if (title !== this.state.title) this.change({ ...this.state, title });
     };
     $("songUndo").onclick = () => this.moveHistory(true);
     $("songRedo").onclick = () => this.moveHistory(false);
@@ -135,8 +143,15 @@ export class SongEditor {
     };
   }
 
+  get title() {
+    return $("songTitle").value.normalize("NFC").trim() || defaultTitle;
+  }
+
   get dirty() {
-    return this.saved !== bytes(this.state);
+    return (
+      (this.state.sections.length > 0 && this.title !== this.state.title) ||
+      this.saved !== bytes(this.state)
+    );
   }
   leave() {
     return (
@@ -195,13 +210,16 @@ export class SongEditor {
   }
 
   set(state) {
-    this.clearAudio();
+    // History snapshots share the same sections until an audible edit.
     const titleOnly = state.sections === this.state.sections;
     this.state = state;
     if (titleOnly) {
       $("songTitle").value = state.title;
       this.status();
-    } else this.draw();
+    } else {
+      this.clearAudio();
+      this.draw();
+    }
   }
 
   change(next) {
@@ -412,7 +430,7 @@ export class SongEditor {
       if (kind === "project") {
         this.notice.project(
           result,
-          () => this.state === song,
+          () => this.state === song && this.title === song.title,
           () => {
             this.saved = bytes(song);
             this.status();
@@ -437,8 +455,8 @@ export class SongEditor {
 
   draw() {
     const { sections, title } = this.state;
-    this.status();
     $("songTitle").value = title;
+    this.status();
     $("songEmpty").hidden = sections.length > 0;
     $("songWork").hidden = !sections.length;
     $("songAdd").hidden = !this.current();

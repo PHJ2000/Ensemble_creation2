@@ -955,3 +955,85 @@ test("song import is all-or-nothing, drops embedded recordings and rejects bad o
   await songReady(p, 2);
   assert.deepEqual(JSON.parse(await songDownload(p)), before);
 });
+
+test("song keeps a rendered take and position across title edits, undo and redo", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  await p.click("#song");
+  await p.click("#songAdd");
+  await songReady(p, 1);
+  const renders = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/song/play")) renders.push(r.url());
+  });
+  await p.click("#songPreview");
+  const cursor = () => p.inputValue("#songCursor");
+  await p.waitForFunction(
+    () => +document.querySelector("#songCursor").value > 200,
+  );
+  await p.fill("#songTitle", "  늦은 산책  ");
+  await p.keyboard.press("Enter");
+  assert.equal(await p.isVisible("#songAudio"), true);
+  assert.equal(await p.getAttribute("#songToggle", "title"), "일시 정지");
+  await p.click("#songToggle");
+  const paused = await cursor();
+  assert.ok(+paused > 0);
+  await p.click("#songUndo");
+  assert.equal(await p.inputValue("#songTitle"), "나의 곡");
+  await p.click("#songRedo");
+  assert.equal(await p.inputValue("#songTitle"), "늦은 산책");
+  assert.equal(await cursor(), paused);
+  assert.equal(JSON.parse(await songDownload(p)).title, "늦은 산책");
+  await p.click("#songPreview");
+  await p.waitForSelector('#songToggle[title="일시 정지"]');
+  assert.equal(renders.length, 1);
+  await p.locator('[aria-label="1번째 구절 악기"]').selectOption("ajaeng");
+  await songReady(p, 1);
+  assert.equal(await p.isVisible("#songAudio"), false);
+  await p.click("#songPreview");
+  await p.waitForSelector('#songToggle[title="일시 정지"]');
+  assert.equal(renders.length, 2);
+});
+test("song warns before leaving during a title edit and normalizes it once", async (t) => {
+  const p = await pageFor(t);
+  await p.click("#song");
+  const song = {
+    version: "sorieum-song-1",
+    title: "나의 곡",
+    sections: [
+      {
+        score: {
+          version: "sorieum-hum-1",
+          duration: 1200,
+          bpm: 88,
+          notes: [{ start: 50, duration: 500, pitch: 60 }],
+        },
+      },
+    ],
+  };
+  await p.setInputFiles("#songInput", documentFile("나의 곡.song.json", song));
+  await songReady(p, 1);
+  const warn = () =>
+    p.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    );
+  assert.equal(await warn(), false);
+  await p.fill("#songTitle", "봄 산책".normalize("NFD"));
+  assert.equal(await p.textContent("#songState"), "미저장");
+  assert.equal(await warn(), true);
+  await p.keyboard.press("Enter");
+  assert.equal(await p.inputValue("#songTitle"), "봄 산책");
+  await p.click("#songUndo");
+  assert.equal(await p.textContent("#songState"), "저장됨");
+  assert.equal(await warn(), false);
+  await p.fill("#songTitle", "  ");
+  await p.keyboard.press("Enter");
+  assert.equal(await p.inputValue("#songTitle"), "나의 곡");
+  assert.equal(await p.isDisabled("#songUndo"), true);
+  await p.fill("#songTitle", "겨울");
+  await p.keyboard.press("Escape");
+  await p.click("#song");
+  assert.equal(await p.inputValue("#songTitle"), "겨울");
+  assert.equal(await warn(), true);
+});

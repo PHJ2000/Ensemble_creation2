@@ -54,7 +54,7 @@ class Song:
     def parse(cls, value):
         raw = obj(value)
         if raw.get("version") != VERSION:
-            raise ScoreError("소리이음 전체 곡 파일를 선택해 주세요.")
+            raise ScoreError("소리이음 전체 곡 파일을 선택해 주세요.")
         parts = raw.get("sections")
         if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_PARTS:
             raise ScoreError(f"구절은 1~{MAX_PARTS}개로 구성해 주세요.")
