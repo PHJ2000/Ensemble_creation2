@@ -1,6 +1,6 @@
 // Notes use milliseconds and the playhead uses seconds. The editor owns its
 // history. Each command mutates just the notes of the active score.
-import { clamp } from "./hum-player.js";
+import { clamp } from "./music-display.js";
 
 const MAX_NOTES = 240;
 const MIN_INSERT = 60;

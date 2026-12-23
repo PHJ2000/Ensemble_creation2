@@ -38,6 +38,8 @@ FILES = {
     "hum-capture.js",
     "hum-roll.js",
     "hum-edit.js",
+    "hum-api.js",
+    "music-display.js",
     "hum-player.js",
     "hum.js",
     "hum.css",

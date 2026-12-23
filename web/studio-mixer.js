@@ -1,5 +1,5 @@
 import { node, row, button, press } from "./ui.js";
-import { shades } from "./roll.js";
+import { shades } from "./music-display.js";
 
 // Slider input previews a value while change commits one undo step. Read
 // the current song at commit time, not a stale render captured by the slider.

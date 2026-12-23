@@ -1,5 +1,5 @@
 import { $ } from "./ui.js";
-import { name, clamp } from "./hum-player.js";
+import { noteName as name, clamp } from "./music-display.js";
 import { crop, intervalFor } from "./hum-edit.js";
 
 export class Ribbon {

@@ -1,14 +1,8 @@
+import { $, node as make, press, iconSvg } from "./ui.js";
 import { EditHistory } from "./edit-history.js";
 import { openStudio } from "./studio-session.js";
 (() => {
   const edits = new EditHistory(40);
-  const $ = (id) => document.getElementById(id);
-  const make = (tag, text, cls) => {
-    const el = document.createElement(tag);
-    if (text !== undefined) el.textContent = text;
-    if (cls) el.className = cls;
-    return el;
-  };
   const symbols = {
     folder: "M3 6h6l3 3h9v10H3ZM4 12h16",
     upload: "M12 17V4m-5 5 5-5 5 5M4 16v4h16v-4",
@@ -30,15 +24,7 @@ import { openStudio } from "./studio-session.js";
     air: "M2 8h12a3 3 0 1 0-3-3M2 12h17a2 2 0 1 1-2 2M2 16h8a3 3 0 1 1-3 3",
     close: "M6 6l12 12M6 18 18 6",
   };
-  function icon(name) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", symbols[name]);
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.append(path);
-    return svg;
-  }
+  const icon = (name) => iconSvg(symbols[name]);
   document
     .querySelectorAll("[data-i]")
     .forEach((el) => el.prepend(icon(el.dataset.i)));
@@ -46,7 +32,6 @@ import { openStudio } from "./studio-session.js";
     el.setAttribute("aria-label", s);
     el.title = s;
   };
-  const press = (el, value) => el.setAttribute("aria-pressed", String(value));
   const clamp = (n, lo, hi) => Math.min(Math.max(Math.round(n), lo), hi);
   const channels = [
     "source",

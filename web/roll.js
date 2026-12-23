@@ -1,23 +1,11 @@
 import { sections } from "./studio-lyrics.js";
-export { sections };
+import { clamp, pitchName, shades } from "./music-display.js";
+import { $ } from "./ui.js";
 
 /** A bounded, high-DPI viewport. Never allocate a canvas the size of a whole song. */
-const $ = (id) => document.getElementById(id);
 const lo = 24,
   hi = 104,
   N = hi - lo + 1;
-export const shades = {
-  lead: "#89e5d0",
-  harmony: "#c3abff",
-  strings: "#a698f4",
-  bass: "#8479d9",
-  winds: "#80c4fa",
-  brass: "#f2ba78",
-  piano: "#779ddc",
-  harp: "#c698e2",
-  drums: "#f69688",
-  gugak: "#ecbf78",
-};
 const sectionsColor = {
   intro: "#344056",
   verse: "#3b3662",
@@ -27,22 +15,6 @@ const sectionsColor = {
   bridge: "#5c4055",
   outro: "#344056",
 };
-export const keys = [
-  "C",
-  "C♯",
-  "D",
-  "E♭",
-  "E",
-  "F",
-  "F♯",
-  "G",
-  "A♭",
-  "A",
-  "B♭",
-  "B",
-];
-export const pitchName = (n) => keys[n % 12] + (Math.floor(n / 12) - 1);
-export const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const fonts = 'system-ui,"Noto Sans CJK KR",sans-serif';
 function prepare(canvas, w = canvas.clientWidth, h = canvas.clientHeight) {
   const ratio = Math.min(3, devicePixelRatio || 1);

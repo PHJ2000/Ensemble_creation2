@@ -1,61 +1,6 @@
 import { softLimit } from "./player.js";
+import { clamp } from "./music-display.js";
 
-export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-export const time = (seconds) => {
-  const tenths = Math.floor(seconds * 10 + 0.00001);
-  return (
-    Math.floor(tenths / 600) +
-    ":" +
-    String(Math.floor(tenths / 10) % 60).padStart(2, "0") +
-    "." +
-    (tenths % 10)
-  );
-};
-export function name(key) {
-  return (
-    [
-      "도",
-      "도♯",
-      "레",
-      "레♯",
-      "미",
-      "파",
-      "파♯",
-      "솔",
-      "솔♯",
-      "라",
-      "라♯",
-      "시",
-    ][key % 12] +
-    (Math.floor(key / 12) - 1)
-  );
-}
-export async function request(path, data, signal, retries = 0) {
-  const res = await fetch(
-    "/api/hum/" + path,
-    data
-      ? {
-          method: "POST",
-          headers: { "X-Sorieum": "1", "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-          signal,
-        }
-      : { signal },
-  );
-  // A rapid succession of patch changes can leave an aborted local render
-  // finishing in the background. Retry just the latest preview, never a save.
-  if (res.status === 429 && retries > 0) {
-    await new Promise((resolve) => setTimeout(resolve, (4 - retries) * 100));
-    signal?.throwIfAborted();
-    return request(path, data, signal, retries - 1);
-  }
-  if (!res.ok) {
-    const message = await res.json().catch(() => ({}));
-    const error = message?.error || "요청을 처리하지 못했어요.";
-    throw Error(error);
-  }
-  return res;
-}
 // Only the most recent preview may update playback. Cancel both the
 // debounce timer and the request. Check the signal after reading the body
 // too, since a finished response can still resolve after an abort.

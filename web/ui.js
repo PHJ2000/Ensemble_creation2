@@ -40,15 +40,18 @@ const icons = {
 export const $ = (id) => document.getElementById(id);
 export const all = (q) => [...document.querySelectorAll(q)];
 export const press = (el, on) => el.setAttribute("aria-pressed", String(on));
-export function icon(button, name) {
-  button.querySelector("svg")?.remove();
+export function iconSvg(pathData) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(svg.namespaceURI, "path");
-  path.setAttribute("d", icons[name]);
+  path.setAttribute("d", pathData);
   svg.append(path);
-  button.prepend(svg);
+  return svg;
+}
+export function icon(button, name) {
+  button.querySelector("svg")?.remove();
+  button.prepend(iconSvg(icons[name]));
 }
 export function node(tag, text, cls) {
   const el = document.createElement(tag);

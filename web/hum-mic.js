@@ -1,6 +1,6 @@
 import { Monitor } from "./hum-live.js";
 import { $, icon } from "./ui.js";
-import { time, name } from "./hum-player.js";
+import { time, noteName as name } from "./music-display.js";
 
 function pitch(buffer, rate) {
   const skip = Math.max(1, Math.floor(rate / 6000));

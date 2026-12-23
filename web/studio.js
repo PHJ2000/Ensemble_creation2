@@ -15,8 +15,10 @@ import {
   row,
   tile,
 } from "./ui.js";
-import { Roll, clamp, keys, pitchName, sections, shades } from "./roll.js";
+import { Roll } from "./roll.js";
+import { clamp, keys, pitchName, shades } from "./music-display.js";
 import {
+  sections,
   lyricText,
   exampleVerse,
   syllables,

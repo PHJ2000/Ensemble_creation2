@@ -12,6 +12,7 @@ import {
   trimBounds,
   crop,
 } from "../web/hum-edit.js";
+import { clamp, pitchName, noteName, time } from "../web/music-display.js";
 import { Preview } from "../web/hum-player.js";
 import { RenderJob } from "../web/studio-render.js";
 import { withLevel, defaultMix } from "../web/studio-mixer.js";
@@ -21,6 +22,15 @@ import {
   lyricsAfterEdit,
   syllables,
 } from "../web/studio-lyrics.js";
+
+test("pitch spelling differs by workspace and timeline edits preserve fractions", () => {
+  assert.equal(noteName(61), "도♯4");
+  assert.equal(pitchName(61), "C♯4");
+  assert.equal(time(62.4), "1:02.4");
+  assert.equal(clamp(0.376, 0, 1), 0.376);
+  assert.equal(clamp(-2, 0, 1), 0);
+  assert.equal(clamp(2, 0, 1), 1);
+});
 
 test("bounded undo and redo retain the recording identity, a fresh edit clears redo", () => {
   for (const limit of [40, 60, 64]) {

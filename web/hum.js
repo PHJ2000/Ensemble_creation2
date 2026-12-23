@@ -6,16 +6,9 @@ for (const el of all("[data-icon]")) {
   if (el.title && !el.textContent.trim())
     el.setAttribute("aria-label", el.title);
 }
-import {
-  Transport,
-  Preview,
-  request,
-  time,
-  clamp,
-  name,
-  readFile,
-  drawEnvelope,
-} from "./hum-player.js";
+import { Transport, Preview, readFile, drawEnvelope } from "./hum-player.js";
+import { request } from "./hum-api.js";
+import { time, clamp, noteName as name } from "./music-display.js";
 import { Ribbon } from "./hum-roll.js";
 import {
   trimBounds,

@@ -1,6 +1,7 @@
 /** Opt-in, instrument-only headphone monitoring on the capture clock.
  * The microphone node never connects to these speakers. */
-import { request, clamp } from "./hum-player.js";
+import { request } from "./hum-api.js";
+import { clamp } from "./music-display.js";
 
 export class Monitor {
   constructor(ctx) {
