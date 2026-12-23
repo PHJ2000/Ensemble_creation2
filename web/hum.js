@@ -19,6 +19,7 @@ import { SongEditor, SONG_VERSION } from "./hum-song.js";
 import { time, clamp, noteName as name } from "./music-display.js";
 import { Ribbon } from "./hum-roll.js";
 import {
+  comparisonRange,
   trimBounds,
   intervalFor,
   crop,
@@ -133,7 +134,7 @@ function snapshot(sound) {
   return { score: copy(score), index, source, sound };
 }
 function resetClock() {
-  pendingPlay = player.active || pendingPlay;
+  pendingPlay = (player.active && !player.comparison) || pendingPlay;
   player.pause();
   player.loop = null;
   player.at = 0;
@@ -204,6 +205,18 @@ function playhead(sec, playing) {
     $("play").setAttribute("aria-label", $("play").title);
     icon($("play"), playing ? "pause" : "play");
     wasPlaying = playing;
+  }
+  const compare = $("compare");
+  const stage = player.comparison || "";
+  if (compare.dataset.stage !== stage) {
+    compare.dataset.stage = stage;
+    press(compare, Boolean(stage));
+    compare.textContent =
+      stage === "hum"
+        ? "허밍 듣는 중 · 정지"
+        : stage === "lead"
+          ? "악기 듣는 중 · 정지"
+          : "허밍 → 악기";
   }
   ribbon?.playhead(sec, playing);
 }
@@ -290,7 +303,7 @@ function loadPreview(bytes) {
   $("seek").max = Math.round(player.length * 1000);
   $("seek").value = Math.round(player.at * 1000);
   $("status").textContent = "";
-  $("play").disabled = $("hear").disabled = false;
+  $("compare").disabled = $("play").disabled = $("hear").disabled = false;
   exportDialog.credit(meta.credit);
   paint(false);
   const needPlay = pendingPlay;
@@ -309,13 +322,13 @@ async function renderPreview(signal) {
   return response.arrayBuffer();
 }
 function rebuild(immediate = false) {
-  pendingPlay = player.active || pendingPlay;
+  pendingPlay = (player.active && !player.comparison) || pendingPlay;
   player.pause();
   player.rendered = null;
   meta = null;
   exportDialog.credit("");
   $("status").textContent = "연주 준비 중";
-  $("play").disabled = $("hear").disabled = true;
+  $("compare").disabled = $("play").disabled = $("hear").disabled = true;
   preview.schedule(
     renderPreview,
     loadPreview,
@@ -593,6 +606,7 @@ function addDevices() {
 }
 function select(i) {
   if (!score) return;
+  if (player.comparison) player.pause();
   index = clamp(i, 0, score.notes.length - 1);
   fields();
   ribbon.sync(score, index, source, meta, player.loop);
@@ -669,6 +683,7 @@ function paint(refresh = true) {
   if (refresh) {
     titleField.sync(score.title);
     reflectTitle();
+    $("compare").hidden = !source;
     $("tighten").hidden = trimBounds(score)[2] < 160;
     $("count").textContent = score.notes.length + "음";
     all("[data-group]").forEach((b) =>
@@ -810,6 +825,7 @@ for (const b of all("[data-group]"))
   b.onclick = () => change(() => (score.ensemble = b.dataset.group));
 for (const b of all("[data-listen]"))
   b.onclick = () => {
+    if (player.comparison) player.pause();
     player.mode = b.dataset.listen;
     player.updateMix(score.mix);
     all("[data-listen]").forEach((el) => press(el, el === b));
@@ -836,6 +852,15 @@ $("seek").oninput = () => {
   player.seek(+$("seek").value / 1000);
   ribbon.scroll(player.at * 1000);
 };
+$("compare").onclick = () => {
+  if (player.comparison) return player.pause();
+  if (!source || !meta || lock) return;
+  if (!score.mix.hum || !score.mix.lead)
+    return message("믹서에서 허밍 원음과 주선율의 음량을 올려 주세요.", true);
+  player.compare(
+    comparisonRange(score, meta.notes, index, player.loop, player.length),
+  );
+};
 $("hear").onclick = () => {
   if (!meta) return;
   const [start, length] = meta.notes[index];
@@ -846,7 +871,7 @@ $("hear").onclick = () => {
   ]);
 };
 function repeat(range) {
-  const playing = player.active;
+  const playing = player.active && !player.comparison;
   player.pause();
   player.loop = range;
   $("loops").hidden = !range;

@@ -5,6 +5,28 @@ import { clamp } from "./music-display.js";
 const MAX_NOTES = 240;
 const MIN_INSERT = 60;
 
+// Both passes use the same interval. Include the edges before and after
+// rhythm correction, with a little context from adjacent notes.
+export function comparisonRange(score, played, index, loop, length) {
+  if (loop) return [...loop];
+  const span = (i) => {
+    const n = score.notes[i];
+    const [start, duration] = played[i];
+    return [
+      Math.min(n.start, start),
+      Math.max(n.start + n.duration, start + duration),
+    ];
+  };
+  const [a, b] = span(index);
+  const left = index ? Math.max(a - 700, span(index - 1)[0]) : a;
+  const right =
+    index + 1 < played.length ? Math.min(b + 700, span(index + 1)[1]) : b;
+  return [
+    Math.max(0, (left - 60) / 1000),
+    Math.min(length, (right + 180) / 1000),
+  ];
+}
+
 export function trimBounds(score) {
   const first = score.notes[0],
     last = score.notes.at(-1);

@@ -1500,6 +1500,10 @@ body.over:after {
 .phraseTools {
   margin-top: 14px;
 }
+.phraseTools #compare[aria-pressed="true"] {
+  background: var(--forest);
+  color: white;
+}
 .phraseTools #phrase {
   background: var(--foam);
   color: var(--forest);

@@ -10,6 +10,7 @@ import {
   joinNote,
   intervalFor,
   fitPhrase,
+  comparisonRange,
   trimBounds,
   crop,
 } from "../web/hum-edit.js";
@@ -427,4 +428,42 @@ test("short runs fit exactly without overlap even when a pause consumes most of 
     notes: Array.from({ length: 240 }, (_, i) => sung(i * 120, 120, 60)),
   };
   assert.throws(() => fitPhrase(full, 239, 239, take), /240/);
+});
+
+test("comparison covers both recorded and snapped timings, with short context", () => {
+  const score = {
+    notes: [
+      { start: 50, duration: 1700 },
+      { start: 1900, duration: 300 },
+      { start: 2500, duration: 900 },
+    ],
+  };
+  const played = [
+    [0, 1650, 60],
+    [1800, 470, 64],
+    [2500, 1000, 65],
+  ];
+  assert.deepEqual(comparisonRange(score, played, 1, null, 4), [1.04, 3.15]);
+  assert.deepEqual(comparisonRange(score, played, 0, null, 4), [0, 2.45]);
+  assert.deepEqual(comparisonRange(score, played, 2, null, 3.65), [1.74, 3.65]);
+});
+
+test("a comparison reuses the exact loop without mutating the play range", () => {
+  const loop = [1.103, 1.856];
+  const span = comparisonRange(null, null, 0, loop, 3);
+  assert.deepEqual(span, loop);
+  assert.notEqual(span, loop);
+});
+
+test("a single short note has a bounded margin on both sides", () => {
+  assert.deepEqual(
+    comparisonRange(
+      { notes: [{ start: 15, duration: 80 }] },
+      [[30, 85, 51]],
+      0,
+      null,
+      1,
+    ),
+    [0, 0.295],
+  );
 });

@@ -77,6 +77,7 @@ export class Transport {
     this.active = false;
     this.loop = null;
     this.sounds = [];
+    this.comparison = null;
     this.rendered = null;
     this.volumes = {};
   }
@@ -140,8 +141,11 @@ export class Transport {
   updateMix(mix) {
     this.mix = mix;
     for (const [id, gain] of Object.entries(this.volumes)) {
-      const allowed =
-        id === "hum" ? this.mode !== "music" : this.mode !== "hum";
+      const allowed = this.comparison
+        ? this.comparison === id
+        : id === "hum"
+          ? this.mode !== "music"
+          : this.mode !== "hum";
       const value = allowed ? mix[id] / 100 : 0;
       const t = this.ctx.currentTime;
       gain.gain.cancelScheduledValues(t);
@@ -171,6 +175,7 @@ export class Transport {
     for (const gain of Object.values(this.volumes)) gain.disconnect();
     this.volumes = {};
     this.sounds = [];
+    this.comparison = null;
   }
   pause() {
     this.at = this.position();
@@ -180,23 +185,30 @@ export class Transport {
     this.paint(this.at, false);
   }
   seek(value) {
-    const playing = this.active;
+    const playing = this.active && !this.comparison;
     this.pause();
     this.at = clamp(value, 0, this.length);
     if (playing) this.begin();
     else this.paint(this.at, false);
   }
-  begin(only = null) {
+  compare(range) {
+    this.pause();
+    if (this.rendered?.output.hum) this.begin(range, "hum");
+  }
+  begin(only = null, comparison = null) {
     this.open();
     if (!this.rendered || this.active) return;
+    this.comparison = comparison;
     this.only = only;
     const [a, b] = this.range;
     if (only || this.at < a || this.at >= b - 0.005) this.at = a;
     const ctx = this.ctx;
     this.offset = this.at;
-    this.origin = ctx.currentTime + 0.026;
+    // Leave a short breath between the reference and its instrumental reply.
+    this.origin = ctx.currentTime + (comparison === "lead" ? 0.22 : 0.026);
     this.active = true;
     for (const [bus, buffer] of Object.entries(this.rendered.output)) {
+      if (comparison && bus !== comparison) continue;
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       const gain = (this.volumes[bus] = ctx.createGain());
@@ -209,14 +221,15 @@ export class Transport {
         source.start(this.origin, this.at);
       } else source.start(this.origin, this.at, Math.max(0.001, b - this.at));
       this.sounds.push(source);
-      if (bus === "lead") {
+      if (bus === (comparison || "lead")) {
         source.onended = () => {
           if (!this.active || !this.sounds.includes(source)) return;
           this.active = false;
           this.cancel();
           this.at = this.only ? this.only[0] : 0;
           this.only = null;
-          this.paint(this.at, false);
+          if (comparison === "hum") this.begin(only, "lead");
+          else this.paint(this.at, false);
         };
       }
     }

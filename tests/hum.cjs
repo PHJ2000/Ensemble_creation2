@@ -1107,3 +1107,99 @@ test("a take title protects unsaved typing without waiting for blur or replaying
   await p.click("#notice .confirm-save");
   assert.equal(await warns(), false);
 });
+
+test("play the same loop once as voice then solo lead without changing the mix or making another request", async (t) => {
+  const p = await pageFor(t, 1100, () => {
+    const real = AudioBufferSourceNode.prototype.start;
+    window.passes = [];
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.passes.push({
+        rate: this.buffer.sampleRate,
+        channels: this.buffer.numberOfChannels,
+        range: args.slice(1),
+        loop: this.loop,
+      });
+      return real.apply(this, args);
+    };
+  });
+  await example(p, "wind");
+  await p.click("[data-listen=both]");
+  await p.click("#play");
+  await p.click("#repeat");
+  await p.click("#noteLoop");
+  await p.evaluate(() => {
+    window.passes.length = 0;
+  });
+  const requests = [];
+  p.on("request", (r) => requests.push(r.url()));
+  const state = () =>
+    p.evaluate(() => [
+      ...Array.from(
+        document.querySelectorAll("#mixer input, #loopA, #loopB"),
+        (field) => field.value,
+      ),
+      document.querySelector("#repeat").getAttribute("aria-pressed"),
+      document.querySelector("[data-listen=both]").getAttribute("aria-pressed"),
+      document.querySelector("#undo").disabled,
+      document.querySelector("#dirty").hidden,
+    ]);
+  const before = await state();
+  await p.click("#compare");
+  await p.waitForSelector('#compare[data-stage="hum"]');
+  await p.waitForSelector('#compare[data-stage="lead"]');
+  await p.waitForSelector('#compare[aria-pressed="false"]');
+  const runs = await p.evaluate(() => window.passes);
+  assert.equal(runs.length, 2);
+  assert.deepEqual(
+    runs.map((x) => [x.rate, x.channels, x.loop]),
+    [
+      [22050, 1, false],
+      [44100, 2, false],
+    ],
+  );
+  assert.deepEqual(runs[0].range, runs[1].range);
+  assert.ok(runs[0].range[1] < 1.4);
+  assert.deepEqual(await state(), before);
+  assert.deepEqual(requests, []);
+});
+test("a new selection or edit stops a voice comparison and a stale reply never starts", async (t) => {
+  const p = await pageFor(t, 390);
+  await example(p, "wind");
+  await p.click("#compare");
+  await p.waitForSelector('#compare[data-stage="hum"]');
+  await p.click("#next");
+  assert.equal(await p.getAttribute("#compare", "aria-pressed"), "false");
+  assert.match(await p.title(), /소리이음/);
+  await p.click("#compare");
+  await p.waitForSelector('#compare[data-stage="hum"]');
+  await p.selectOption("#pitch", "58");
+  await waitForTake(p);
+  assert.equal(await p.getAttribute("#compare", "aria-pressed"), "false");
+  assert.equal(await p.getAttribute("#play", "title"), "재생 (Space)");
+  await p.click("#undo");
+  await waitForTake(p);
+  await p.click("#compare");
+  await p.click("#compare");
+  assert.equal(await p.getAttribute("#compare", "aria-pressed"), "false");
+  assert.ok(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+});
+test("comparison respects mute and stays unavailable in a score without a recording", async (t) => {
+  const p = await pageFor(t);
+  await example(p);
+  await p.locator("#mix-hum").fill("0");
+  await p.click("#compare");
+  assert.match(await p.textContent("#notice"), /음량/);
+  assert.equal(await p.getAttribute("#compare", "aria-pressed"), "false");
+  const data = await project(p, false);
+  assert.ok(!data.audio);
+  await p.click("#back");
+  await p.setInputFiles("#file", {
+    name: "play.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(data)),
+  });
+  await waitForTake(p);
+  assert.equal(await p.locator("#compare").isVisible(), false);
+});
