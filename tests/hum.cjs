@@ -565,6 +565,7 @@ test("replace a phrase, compare both takes and undo without changing the source 
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(withoutVoice)),
   });
+  await p.waitForSelector("#busy", { state: "hidden" });
   await waitForTake(p);
   assert.deepEqual(await project(p), withoutVoice);
 });
@@ -648,4 +649,40 @@ test("jump to uncertain pitches in order without changing the project", async (t
     assert.equal(await p.textContent("#which"), i + " / 15");
   }
   assert.deepEqual(await project(p), data);
+});
+
+test("room filtering is opt-in, applies to retakes and does not alter reference audio", async (t) => {
+  const p = await pageFor(t);
+  const calls = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/listen")) calls.push(r.postDataJSON().room ?? false);
+  });
+  await example(p, "wind");
+  const initial = await project(p, true);
+  await p.click("#precision summary");
+  assert.equal(await p.isChecked("#room"), false);
+  await p.check("#room");
+  await p.click("#retry");
+  await p.waitForFunction(() =>
+    document.querySelector("#notice").textContent.includes("다시 찾았어요"),
+  );
+  await waitForTake(p);
+  const updated = await project(p, true);
+  assert.equal(updated.audio, initial.audio);
+  assert.equal(updated.room, undefined);
+  await p.click("#phrase");
+  await phraseAudio(p);
+  await p.waitForSelector("#phraseApply:enabled");
+  await p.keyboard.press("Escape");
+  assert.deepEqual(calls, [false, true, true]);
+  updated.title = "설정 초기화 확인";
+  await p.setInputFiles("#file", {
+    name: "다시.hum.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(updated)),
+  });
+  await p.waitForSelector("#busy", { state: "hidden" });
+  await waitForTake(p);
+  assert.equal(await p.inputValue("#title"), updated.title);
+  assert.equal(await p.isChecked("#room"), false);
 });

@@ -117,6 +117,32 @@ class Humming(unittest.TestCase):
                 [pitch for pitch, _ in TUNES["spring"][2] if pitch],
             )
 
+    def test_room_option_limits_reflections_without_mutating_the_recording(self):
+        from scipy.signal import oaconvolve
+
+        signal = example("spring")
+        ir = np.random.default_rng(4820).normal(size=RATE) * np.exp(
+            -np.arange(RATE) * 13 / RATE
+        )
+        ir *= 0.53 / np.linalg.norm(ir)
+        ir[:116] = 0
+        ir[0] = 1
+        take = oaconvolve(signal, ir)[: len(signal)].astype("f")
+        before = take.copy()
+        expected = [p for p, _ in TUNES["spring"][2] if p]
+        self.assertEqual([n.pitch for n in transcribe(take, room=True).notes], expected)
+        np.testing.assert_array_equal(take, before)
+        self.assertEqual(transcribe(take), transcribe(take, room=False))
+
+    def test_room_keeps_repeated_attacks_with_real_rests(self):
+        gap = sine(0, 0.14)
+        signal = np.concatenate([gap, sine(110), gap, sine(110), gap, sine(262), gap])
+        self.assertEqual(
+            [n.pitch for n in transcribe(signal, room=True).notes], [45, 45, 60]
+        )
+        with self.assertRaises(AudioError):
+            transcribe(np.zeros(RATE), room=True)
+
     def test_silence_noise_and_clipping(self):
         for x in (
             np.zeros(RATE),
@@ -387,6 +413,18 @@ class HumService(unittest.TestCase):
             self.assertEqual(out.status_code, 200)
             self.assertIn("attachment", out.headers["Content-Disposition"])
             self.assertNotIn(payload["audio"][:100].encode(), out.data)
+
+    def test_room_is_optional_strict_and_not_part_of_the_saved_score(self):
+        wav = self.client.get("/api/hum/example/wind").data
+        payload = {"audio": base64.b64encode(wav).decode()}
+        for value, expected in ((False, 200), (True, 200), (1, 422), ("yes", 422)):
+            response = self.client.post(
+                "/api/hum/listen", headers=HEAD, json={**payload, "room": value}
+            )
+            self.assertEqual(response.status_code, expected)
+            if expected == 200:
+                self.assertNotIn("room", response.json["score"])
+                self.assertEqual(len(response.json["score"]["notes"]), 37)
 
     def test_origin_rejected_before_audio_processing(self):
         for url in ("listen", "check", "monitor", "play", "file/mid"):

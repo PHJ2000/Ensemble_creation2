@@ -98,21 +98,33 @@ def reduce_noise(samples: np.ndarray, strength: int = 45) -> np.ndarray:
     """Estimate stationary background from quiet frames and apply a soft spectral gate."""
     if not strength:
         return samples.copy()
-    size = 1024
+
+    def gain_for(frames, spectrum):
+        magnitude = np.abs(spectrum)
+        rms = np.sqrt(np.mean(frames**2, axis=1))
+        # Cap attenuation for sustained instruments without any clear room tone.
+        quiet = magnitude[rms <= np.quantile(rms, 0.16)]
+        noise = np.median(quiet, axis=0)
+        floor = 0.13
+        reduce = np.minimum(1.5 * noise / (magnitude + 1e-6), 1 - floor)
+        gain = 1 - strength * 0.01 * reduce
+        gain[:, :2] *= 1 - strength * 0.008
+        return gain
+
+    window = np.sqrt(np.hanning(1024)).astype(np.float32)
+    return filter_spectrum(samples, window, gain_for)
+
+
+def filter_spectrum(samples: np.ndarray, window: np.ndarray, gain_for) -> np.ndarray:
+    """Filter overlapping frames, preserving alignment and the original length."""
+    size = len(window)
+    if size < 4 or size % 4:
+        raise ValueError("Window length must be a multiple of four")
     hop = size // 4
     padded = np.pad(samples, (size, size * 2))
-    window = np.sqrt(np.hanning(size)).astype(np.float32)
     frames = np.lib.stride_tricks.sliding_window_view(padded, size)[::hop]
     spectrum = np.fft.rfft(frames * window, axis=-1)
-    magnitude = np.abs(spectrum)
-    rms = np.sqrt(np.mean(frames**2, axis=1))
-    # Cap attenuation for sustained instruments without any clear room tone.
-    quiet = magnitude[rms <= np.quantile(rms, 0.16)]
-    noise = np.median(quiet, axis=0)
-    floor = 0.13
-    reduce = np.minimum(1.5 * noise / (magnitude + 1e-6), 1 - floor)
-    gain = 1 - strength * 0.01 * reduce
-    gain[:, :2] *= 1 - strength * 0.008
+    gain = gain_for(frames, spectrum)
     clean = np.fft.irfft(spectrum * gain, axis=-1).astype(np.float32) * window
     out = np.zeros_like(padded)
     weights = np.zeros_like(padded)

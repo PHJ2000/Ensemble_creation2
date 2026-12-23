@@ -18,6 +18,7 @@
 | 소리가 이렇게 들리면 | 먼저 해 볼 일 |
 | --- | --- |
 | 한 음이 여러 음으로 갈라짐 | **박자와 음표 감도**에서 감도를 낮추고 **허밍 다시 분석**. 이전 음표는 실행 취소로 복원 가능 |
+| 방의 긴 잔향 때문에 한 음이 짧은 여러 음으로 끊김 | **박자와 음표 감도 → 잔향으로 나뉜 음 줄이기**를 켜고 **허밍 다시 분석**. 구절을 다시 부를 때도 적용 |
 | 한 음이 사라지거나 두 음이 합쳐짐 | 감도를 조금 올리거나 직접 나누기 |
 | 녹음 뒤 긴 침묵이 남음 | **앞뒤 여백 정리**로 원음과 음표를 함께 자르기. 잘못 자른 경우 실행 취소 |
 | 너무 높거나 낮음 | **음역**을 ‘허밍 높이 그대로’ 또는 한 옥타브 위·아래로 변경. 자동 모드는 악기의 권장 범위에 맞춰 전체 가락을 옥타브 단위로 이동 |
@@ -25,6 +26,8 @@
 | 장단이 앞서거나 뒤처짐 | 큰 박마다 **탭**을 여러 번 눌러 빠르기를 정하고 **첫 박 이동**으로 맞추기 |
 
 Space로 재생·정지, ← →로 이전·다음 음, ↑ ↓로 반음, Shift와 ↑ ↓로 옥타브를 조절합니다. Delete로 삭제합니다. Ctrl+Z와 Ctrl+Shift+Z로 최대 60단계까지 되돌리거나 다시 실행할 수 있습니다. Ctrl+O는 열기, Ctrl+S는 저장입니다.
+
+잔향 옵션은 처음에 꺼져 있어요. 울림이 긴 녹음의 분석 과정에서만 뒤늦게 남는 소리를 줄입니다. 원음은 그대로예요. 조용한 방이나 순간적인 소음이 있는 경우, 같은 음을 빠르게 반복하는 경우에는 기본 설정이 더 정확할 수 있습니다. 음표 감도와 잔향 옵션은 다른 파일을 열면 초기화됩니다. 명령행에서는 `--audio` 또는 `--example`과 함께 `--room`을 사용합니다.
 
 ### 한 구절을 다시 부를 때
 
@@ -72,6 +75,7 @@ sorieum --hum-cli --example wind --ensemble group --rhythm gutgeori -o wind.hum.
 sorieum --hum-cli --project wind.hum.json -o wind.zip
 sorieum --hum-cli --project wind.hum.json --instrument haegeum --ensemble solo --rhythm none -o fiddle.flac
 sorieum --hum-cli --audio take.wav --start 5 --seconds 20 --instrument daegeum --rhythm semachi --follow --bpm 88 -o take.mp3
+sorieum --hum-cli --audio hall.wav --room --instrument haegeum -o hall.mid
 sorieum --hum-cli --help
 ```
 

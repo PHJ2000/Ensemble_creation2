@@ -113,10 +113,10 @@ export class PhraseEditor {
     return +$("phraseLast").value;
   }
 
-  open(score, index, detail) {
+  open(score, index, settings) {
     this.clear();
     this.score = score;
-    this.detail = detail;
+    this.settings = settings;
     this.session = new AbortController();
     for (const id of ["phraseFirst", "phraseLast"]) {
       $(id).replaceChildren(
@@ -178,7 +178,7 @@ export class PhraseEditor {
       if (!this.active(session)) return;
       const response = await request(
         "listen",
-        { audio: input.audio, detail: this.detail },
+        { audio: input.audio, ...this.settings },
         session.signal,
         3,
       );

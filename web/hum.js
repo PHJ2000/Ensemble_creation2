@@ -229,7 +229,7 @@ $("phrase").onclick = () => {
   if (lock || !score) return;
   player.pause();
   pendingPlay = false;
-  phrases.open(score, index, +$("detail").value);
+  phrases.open(score, index, detectionSettings());
 };
 
 function forget() {
@@ -298,6 +298,7 @@ function display(data, input, isSaved = false, play = true) {
   $("work").hidden = false;
   document.body.classList.add("editing");
   $("detail").value = 50;
+  $("room").checked = false;
   $("seek").max = score.duration + 1650;
   $("end").textContent = time((score.duration + 1650) / 1000);
   player.length = (score.duration + 1650) / 1000;
@@ -342,6 +343,9 @@ $("retake").onclick = () => {
 $("saveRaw").onclick = () => {
   if (unheard) Sori.download(unheard.blob, "허밍-원음.wav");
 };
+function detectionSettings() {
+  return { detail: +$("detail").value, room: $("room").checked };
+}
 async function receive(input, title, tune = "", retry = false) {
   const id = ++loadToken;
   setBusy("허밍에서 선율을 찾고 있어요");
@@ -349,7 +353,7 @@ async function receive(input, title, tune = "", retry = false) {
     const data = await parse("listen", {
       audio: input.audio,
       title,
-      detail: retry ? +$("detail").value : 50,
+      ...(retry ? detectionSettings() : { detail: 50 }),
     });
     if (id !== loadToken) return;
     clipped = data.clipped;

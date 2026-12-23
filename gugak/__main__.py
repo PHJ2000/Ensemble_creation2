@@ -73,6 +73,9 @@ def main(argv=None):
         default=None,
         help="장단이 허밍 속도 변화를 따라가게 조절",
     )
+    parser.add_argument(
+        "--room", action="store_true", help="잔향에 끊기는 음을 줄여 허밍 분석"
+    )
     parser.add_argument("--start", type=float)
     parser.add_argument("--seconds", type=float)
     parser.add_argument(
@@ -84,6 +87,8 @@ def main(argv=None):
     parser.add_argument("--title")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
+    if args.room and not (args.audio or args.example):
+        parser.error("--room은 --audio 또는 --example과 함께 사용하세요.")
     try:
         if args.check:
             for key in INDEX:
@@ -123,7 +128,7 @@ def main(argv=None):
             else:
                 x = read_file(args.audio, args.start, args.seconds)
                 title = "나의 허밍"
-            take = transcribe(x)
+            take = transcribe(x, room=args.room)
             score = Score(take.duration, take.notes, take.bpm, title)
         changes = {
             key: getattr(args, key)

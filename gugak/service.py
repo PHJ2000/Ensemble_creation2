@@ -10,7 +10,7 @@ from functools import wraps
 from flask import Blueprint, Response, request
 
 from process_audio import AudioError, read_audio, write_audio
-from studio.score import ScoreError, integer, obj, text
+from studio.score import ScoreError, flag, integer, obj, text
 
 from .catalog import INDEX, RANGES
 from .example import TUNES, example
@@ -88,7 +88,11 @@ def demo(name):
 @bounded
 def analyse():
     raw = body()
-    heard = transcribe(recording(raw), integer(raw.get("detail", 50), 0, 100, "감도"))
+    heard = transcribe(
+        recording(raw),
+        integer(raw.get("detail", 50), 0, 100, "감도"),
+        room=flag(raw.get("room", False)),
+    )
     title = text(raw.get("title", "나의 허밍"), 64, "제목") or "나의 허밍"
     score = Score(heard.duration, heard.notes, heard.bpm, title=title)
     return {"score": score.data(), "clipped": heard.clipped}

@@ -14,9 +14,9 @@ from scipy.ndimage import (
     median_filter,
     uniform_filter1d,
 )
-from scipy.signal import butter, find_peaks, sosfiltfilt
+from scipy.signal import butter, find_peaks, lfilter, sosfiltfilt
 
-from process_audio import MAX_EVENTS, RATE, AudioError, reduce_noise
+from process_audio import MAX_EVENTS, RATE, AudioError, filter_spectrum, reduce_noise
 
 HZ = 12000
 HOP = 120
@@ -54,7 +54,23 @@ def _frames(x, size):
     )[::HOP]
 
 
-def track(samples):
+def _reduce_tail(voice):
+    """Attenuate delayed energy in each frequency band, only for analysis."""
+
+    def gain_for(_frames, spectrum):
+        energy = spectrum.real**2 + spectrum.imag**2
+        envelope = lfilter([0.2], [1.0, -0.8], energy, axis=0)
+        # The first 140 ms of an attack should not suppress itself.
+        delay = 14
+        gain = np.ones_like(energy)
+        ratio = 0.1 * envelope[:-delay] / (energy[delay:] + 1e-7)
+        gain[delay:] = np.sqrt(np.clip(1 - ratio, 0.08, 1))
+        return gain
+
+    return filter_spectrum(voice, np.hanning(HOP * 4).astype("f"), gain_for)
+
+
+def track(samples, *, room=False):
     """Estimate continuous f0 and strength at 10 ms, before pitch rounding.
 
     Both sides of the autocorrelation share an overlapping window. Accounting
@@ -71,6 +87,11 @@ def track(samples):
     quiet, typical = np.quantile(np.mean(blocks**2, axis=1), [0.12, 0.95])
     if 0.0036 * typical <= quiet <= 0.48 * typical and typical > 1e-9:
         voice = reduce_noise(voice, 90)
+    if room:
+        # Reduce the weight of low, sustained room modes. The source audio
+        # stays untouched, including the reference track in exported mixes.
+        voice[1:] -= 0.78 * voice[:-1]
+        voice = _reduce_tail(voice)
     power = (np.mean(_frames(voice, 216) ** 2, axis=1) + 1e-15) ** 0.5
     window = np.hanning(FRAME).astype("f")
     weighted = rfft(window, n=1024)
@@ -93,7 +114,11 @@ def track(samples):
     pitch = 69 + 12 * np.log2(HZ / (440 * (lag + shift)))
     strength = np.clip(b - 0.25 * (a - c) * shift, 0.0, 1.0)
     top = max(np.quantile(power, 0.965), 0.12 * max(power))
-    floor = max(0.000015, 0.035 * top, min(0.22 * top, np.quantile(power, 0.11) * 1.7))
+    floor = max(
+        0.000015,
+        0.035 * top,
+        min((0.16 if room else 0.22) * top, np.quantile(power, 0.11) * 1.7),
+    )
     # A room can carry a pitched echo through a rest. Compare against only
     # the preceding 300 ms so a quiet new phrase can start independently.
     recent = maximum_filter1d(power, 31, origin=15, mode="nearest")
@@ -113,7 +138,7 @@ def _chunks(mask):
     )
 
 
-def _split(pitch, power, detail):
+def _split(pitch, power, detail, *, room=False):
     """Mark pitch transitions and re-attacks of the same note separately."""
     n = len(pitch)
     if n < 15:
@@ -124,14 +149,21 @@ def _split(pitch, power, detail):
     before = uniform_filter1d(smooth, w, mode="nearest")[np.maximum(0, edges - 5)]
     after = uniform_filter1d(smooth, w, mode="nearest")[np.minimum(n - 1, edges + 4)]
     jump = np.abs(after - before)
+
     # A single local minimum before renewed energy distinguishes successive
     # identical notes from a quiet, sustained vowel.
-    amp = gaussian_filter1d(power, 1.2)
-    high = maximum_filter1d(amp, 9)
-    sides = np.minimum(
-        high[np.maximum(0, edges - 6)], high[np.minimum(n - 1, edges + 6)]
-    )
-    dip = np.clip(1 - amp / np.maximum(sides, 1e-7), 0, 1)
+    # Reflections can cause a momentary dip in a held tone. Only count
+    # a deeper, sustained dip as another attack in reverberant rooms.
+    def dip_at(width):
+        amp = gaussian_filter1d(power, width)
+        high = maximum_filter1d(amp, 9)
+        sides = np.minimum(
+            high[np.maximum(0, edges - 6)], high[np.minimum(n - 1, edges + 6)]
+        )
+        return np.clip(1 - amp / np.maximum(sides, 1e-7), 0, 1)
+
+    dip = dip_at(1.45 if room else 1.2)
+    sustained = dip_at(2.3) if room else None
     change = np.minimum(3.5, jump) + np.minimum(1.4, dip * 1.8)
     # In a vibrato, neighboring half-waves can differ by a whole tone.
     # Compare over one full cycle on either side to separate this from a
@@ -150,7 +182,11 @@ def _split(pitch, power, detail):
         left = max(cuts[-1], i - 15)
         right = min(n, i + 15)
         diff = abs(np.median(pitch[left:i]) - np.median(pitch[i:right]))
-        attack = dip[i] > 0.69 - 0.25 * detail
+        attack = dip[i] > (0.71 if room else 0.69) - 0.25 * detail
+        if room and attack and diff < 1.05:
+            # Confirm a same-pitch re-attack on a wider envelope. Preserve
+            # quick syllables with a pitch change and all explicit rests.
+            attack = sustained[i] > 0.74 - 0.25 * detail
         if (
             not attack
             and n > 28
@@ -158,7 +194,7 @@ def _split(pitch, power, detail):
             and diff < 2.8 - 1.1 * detail
         ):
             continue
-        if diff >= 1.05 - 0.5 * detail or attack:
+        if diff >= (0.94 if room else 1.05) - 0.5 * detail or attack:
             cuts.append(int(i))
     return cuts + [n]
 
@@ -205,10 +241,10 @@ def _contour(values, spots, low, high):
     return np.clip(scaled, low, high).astype(int).tolist()
 
 
-def transcribe(samples, detail=50):
+def transcribe(samples, detail=50, *, room=False):
     if np.std(samples) < 0.0004:
         raise AudioError("silent")
-    pitch, strength, power = track(samples)
+    pitch, strength, power = track(samples, room=room)
     peak = max(0.001, float(np.quantile(power, 0.94)), 0.25 * max(power))
     duration = round(len(samples) * 1000 / RATE)
     valid = pitch > 0
@@ -222,7 +258,7 @@ def transcribe(samples, detail=50):
     for start, end in _chunks(pitch > 0):
         if end - start < 7:
             continue
-        cuts = _split(pitch[start:end], power[start:end], detail * 0.01)
+        cuts = _split(pitch[start:end], power[start:end], detail * 0.01, room=room)
         for left, right in itertools.pairwise(cuts):
             a, b = start + left, start + right
             p = pitch[a:b]
