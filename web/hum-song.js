@@ -1,5 +1,14 @@
 // Sections are independent snapshots. A song never owns an input recording.
-import { $, button, icon, node, notices, row, saveFile } from "./ui.js";
+import {
+  $,
+  button,
+  dropdown,
+  icon,
+  node,
+  notices,
+  row,
+  saveFile,
+} from "./ui.js";
 import { EditHistory } from "./edit-history.js";
 import {
   arrangeExample,
@@ -35,10 +44,8 @@ function action(title, key, click, disabled = false) {
 }
 
 function choice(label, choices, current, update) {
-  const el = node("select");
+  const el = dropdown(choices, current);
   el.setAttribute("aria-label", label);
-  for (const [k, v] of Object.entries(choices)) el.append(new Option(v, k));
-  el.value = current;
   el.onchange = () => update(el.value);
   return el;
 }
@@ -77,7 +84,7 @@ export class SongEditor {
       if (!this.dialog.open) this.release();
     });
     window.addEventListener("pagehide", () => this.release());
-    $("songAdd").onclick = () => this.add([this.current()]);
+    $("songAdd").onclick = () => this.append([this.current()]);
     $("songExample").onclick = () => this.examples();
     $("songRecord").onclick = () => this.record();
     this.picker("songFile", "songFiles", (files) => this.import(files));
@@ -220,11 +227,14 @@ export class SongEditor {
     });
   }
 
-  async append(items, signal) {
+  append(items, signal) {
     const sections = this.state.sections.concat(
       items.map((score) => ({ score, gap: 0 })),
     );
-    await this.check(sections, signal);
+    // File and microphone imports already own the current operation.
+    return signal
+      ? this.check(sections, signal)
+      : this.updateSections(sections);
   }
 
   async check(sections, signal) {
@@ -237,12 +247,6 @@ export class SongEditor {
     if (signal.aborted) return;
     this.credits.set(info.song.sections, info.credit);
     this.change(info.song);
-  }
-
-  add(items) {
-    return this.run("구절을 확인하고 있어요", (signal) =>
-      this.append(items, signal),
-    );
   }
 
   examples() {

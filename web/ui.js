@@ -69,6 +69,13 @@ export function button(text, click, cls = "box") {
   b.onclick = click;
   return b;
 }
+export function dropdown(items, value) {
+  const s = node("select");
+  for (const [id, title] of Object.entries(items))
+    s.append(new Option(title, id));
+  s.value = value;
+  return s;
+}
 export function tile(title, sub, action) {
   const b = button("", action, "tile");
   b.append(node("b", title), node("small", sub));

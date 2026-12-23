@@ -9,6 +9,7 @@ import {
   all,
   button,
   cover,
+  dropdown,
   icon,
   node,
   press,
@@ -162,13 +163,6 @@ function number(value, min, max) {
   el.max = max;
   el.value = value;
   return el;
-}
-function dropdown(items, value) {
-  const s = node("select");
-  for (const [id, title] of Object.entries(items))
-    s.append(new Option(title, id));
-  s.value = value;
-  return s;
 }
 function link(name, href) {
   const a = node("a", name);
