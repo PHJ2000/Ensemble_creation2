@@ -79,11 +79,12 @@ def _moving_floor(magnitude, steady, hop):
     bins = 1 + (350 * 2 * (len(steady) - 1)) // HZ
     # A three-second opening removes isolated syllables from the floor.
     # Limit the correction to the evidence from pauses, so even a sustained
-    # low note cannot by itself become a strong noise estimate.
+    # low note cannot by itself become a strong noise estimate. Allow
+    # about 16 dB of movement when a fan tone crosses frequency bins.
     smooth = uniform_filter1d(magnitude[:, :bins], 5, axis=0)
     floor = maximum_filter1d(minimum_filter1d(smooth, span, axis=0), span, axis=0)
     updated = np.broadcast_to(steady, magnitude.shape).copy()
-    updated[:, :bins] = np.clip(floor, steady[:bins], 3 * steady[:bins])
+    updated[:, :bins] = np.clip(floor, steady[:bins], 6 * steady[:bins])
     return updated
 
 

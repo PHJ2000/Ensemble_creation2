@@ -86,16 +86,16 @@ class Humming(unittest.TestCase):
     def test_slowly_changing_motor_tone_does_not_split_the_example(self):
         tune = example("wind")
         t = np.arange(len(tune)) / RATE
-        fan = np.cos(2 * np.pi * (98 * t + 1.35 * t**2))
         hiss = np.random.default_rng(128).standard_normal(len(t))
-        noisy = (tune + np.std(tune) * (0.34 * fan + 0.12 * hiss)).astype("f")
-        original = noisy.copy()
-        heard = transcribe(noisy)
-        self.assertEqual(
-            [note.pitch for note in heard.notes],
-            [p for p, _ in TUNES["wind"][2] if p],
-        )
-        np.testing.assert_array_equal(noisy, original)
+        expected = [p for p, _ in TUNES["wind"][2] if p]
+        for hz in (81, 98, 115, 140, 210):
+            with self.subTest(hz=hz):
+                fan = np.cos(2 * np.pi * (hz * t + 1.35 * t**2))
+                noisy = (tune + np.std(tune) * (0.34 * fan + 0.12 * hiss)).astype("f")
+                original = noisy.copy()
+                heard = transcribe(noisy)
+                self.assertEqual([note.pitch for note in heard.notes], expected)
+                np.testing.assert_array_equal(noisy, original)
 
     def test_a_sustained_low_hum_survives_the_moving_noise_floor(self):
         gap = sine(0, 1.0)
