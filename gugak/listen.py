@@ -106,10 +106,25 @@ def track(samples, *, room=False):
     maxima = (corr[:, 1:-1] > corr[:, :-2]) & (corr[:, 1:-1] >= corr[:, 2:])
     maxima[:, :10] = False
     value = np.where(maxima, corr[:, 1:-1], 0.0)
+    rows = np.arange(len(value))
     lag = 1 + (
         maxima & (value >= np.maximum(0.42, 0.895 * value.max(axis=1))[:, None])
     ).argmax(axis=1)
-    a, b, c = [corr[np.arange(len(lag)), lag + delta] for delta in (-1, 0, 1)]
+    # A strong second harmonic can give a good match at half the true
+    # period. Prefer the full period only when it repeatedly improves the
+    # match. A deliberate octave leap has no such competing peak.
+    twice = 2 * lag
+    around = np.clip(twice[:, None] + np.arange(-2, 3), 1, LAGS - 2)
+    candidate = around[rows, value[rows[:, None], around - 1].argmax(axis=1)]
+    confidence = value[rows, candidate - 1]
+    partial = (
+        (twice < LAGS - 1)
+        & (confidence > 0.91)
+        & (corr[rows, lag] < 0.955 * confidence)
+    )
+    persistent = uniform_filter1d(partial.astype("f"), 5) >= 0.6
+    lag = np.where(partial & persistent, candidate, lag)
+    a, b, c = [corr[rows, lag + delta] for delta in (-1, 0, 1)]
     shift = np.clip(0.5 * (a - c) / np.minimum(-1e-8, a + c - 2 * b), -0.5, 0.5)
     pitch = 69 + 12 * np.log2(HZ / (440 * (lag + shift)))
     strength = np.clip(b - 0.25 * (a - c) * shift, 0.0, 1.0)
@@ -266,7 +281,9 @@ def transcribe(samples, detail=50, *, room=False):
             amp = np.quantile(level, 0.82)
             if amp < 0.045 * peak:
                 continue
-            center = np.median(p[len(p) // 5 : len(p) - len(p) // 6])
+            # Use the full voiced interval. Cropping a short note or a
+            # partial vibrato cycle biases the key towards one side of it.
+            center = np.median(p)
             key = int(np.clip(round(center), 36, 84))
             velocity = round(38 + 66 * min(1.25, float(amp / peak)) ** 0.66)
             spots = np.linspace(0, len(p) - 1, max(2, round(len(p) / 3)))

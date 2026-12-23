@@ -83,6 +83,32 @@ class Humming(unittest.TestCase):
             self.assertAlmostEqual(n.duration, 450, delta=55)
             self.assertGreater(n.certainty, 90)
 
+    def test_loud_second_harmonic_preserves_the_quiet_fundamental(self):
+        for key in (49, 57, 60, 64, 67):
+            hz = 440 * 2 ** ((key - 69) / 12)
+            voice = sine(hz, level=0.07) + sine(hz * 2, level=0.37)
+            original = voice.copy()
+            notes = transcribe(voice).notes
+            self.assertEqual([n.pitch for n in notes], [key])
+            self.assertEqual(notes[0].duration, 450)
+            np.testing.assert_array_equal(voice, original)
+
+    def test_real_octave_leaps_are_not_pulled_towards_a_previous_note(self):
+        gap = sine(0, 0.12)
+        high = sine(880)
+        low = sine(440, level=0.09) + sine(880, level=0.46)
+        take = np.concatenate([low, gap, high, gap, low, gap, high])
+        self.assertEqual([n.pitch for n in transcribe(take).notes], [69, 81, 69, 81])
+
+    def test_asymmetric_vibrato_retains_the_note_centre_and_the_bend(self):
+        t = np.arange(RATE) / RATE
+        offset = 0.58 * np.exp(-(((t - 0.52) / 0.32) ** 4))
+        frequency = 220 * 2 ** (offset / 12)
+        take = np.sin(np.cumsum(frequency) * 2 * np.pi / RATE).astype("f") * 0.3
+        (note,) = transcribe(take).notes
+        self.assertEqual(note.pitch, round(57 + float(np.median(offset))))
+        self.assertGreater(max(note.curve) - min(note.curve), 20)
+
     def test_30_seconds_with_vibrato_keeps_contour_and_expression(self):
         t = np.arange(30 * RATE) / RATE
         hz = 220 * 2 ** (0.42 * np.sin(2 * np.pi * 5 * t) / 12)
