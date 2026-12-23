@@ -5,15 +5,14 @@ from __future__ import annotations
 import io
 import json
 import struct
-import zipfile
 from collections import defaultdict
 
 import mido
 import numpy as np
 import soundfile as sf
 
-from studio.export import Buffer, id3
-from studio.interchange import CODEC
+from studio.media import id3, zip_chunks
+from studio.midi_io import add_track, midi_bytes
 from studio.score import SR
 
 from .arrange import arrange
@@ -86,32 +85,23 @@ def midi(score):
     def tick(ms):
         return round(ms * 1000 * file.ticks_per_beat / us)
 
-    def track(commands):
-        line = mido.MidiTrack()
-        last = 0
-        for pos, priority, m in sorted(commands, key=lambda v: v[:2]):
-            line.append(m.copy(time=pos - last))
-            last = pos
-        line.append(meta("end_of_track", time=max(0, tick(score.duration) - last)))
-        file.tracks.append(line)
-
-    track(
-        [
-            (0, 0, meta("track_name", name=score.title)),
-            (0, 0, meta("set_tempo", tempo=us)),
-            (
-                0,
-                0,
-                meta(
-                    "time_signature",
-                    numerator=beats * 3 if beats else 4,
-                    denominator=8 if beats else 4,
-                    clocks_per_click=36 if beats else 24,
-                ),
+    end_tick = tick(score.duration)
+    header = [
+        (0, 0, meta("track_name", name=score.title)),
+        (0, 0, meta("set_tempo", tempo=us)),
+        (
+            0,
+            0,
+            meta(
+                "time_signature",
+                numerator=beats * 3 if beats else 4,
+                denominator=8 if beats else 4,
+                clocks_per_click=36 if beats else 24,
             ),
-            (0, 0, meta("text", text=attribution(events))),
-        ]
-    )
+        ),
+        (0, 0, meta("text", text=attribution(events))),
+    ]
+    add_track(file, header, end_tick, allow_tail=True)
     groups = defaultdict(list)
     for e in events:
         groups[e.bus, e.patch].append(e)
@@ -185,11 +175,8 @@ def midi(score):
                 commands.append(
                     (finish, 2, msg("pitchwheel", channel=channel, pitch=0))
                 )
-        track(commands)
-    out = io.BytesIO()
-    with CODEC:
-        file.save(file=out)
-    return out.getvalue()
+        add_track(file, commands, end_tick, allow_tail=True)
+    return midi_bytes(file)
 
 
 def files(take, mix, with_hum):
@@ -232,13 +219,4 @@ def files(take, mix, with_hum):
 
 def archive(take, hum=None):
     mix = take.mix(hum)
-
-    def chunks():
-        stream = Buffer()
-        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-            for name, data in files(take, mix, hum is not None):
-                zf.writestr(name, data)
-                yield from stream.drain()
-        yield from stream.drain()
-
-    return chunks()
+    return zip_chunks(files(take, mix, hum is not None))

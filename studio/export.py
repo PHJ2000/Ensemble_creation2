@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import zipfile
 from dataclasses import replace
 
 import soundfile as sf
@@ -14,6 +13,7 @@ from gugak.catalog import credit
 
 from . import samples, vocal
 from .interchange import midi, ustx
+from .media import id3, zip_chunks
 from .notation import musicxml
 from .score import SR, ScoreError
 
@@ -32,24 +32,6 @@ FORMATS = {
     "pack": ("zip", "application/zip"),
 }
 NOTATION = {"mid", "xml", "sheet", "ustx", "srt", "project"}
-
-
-def id3(title, artist, source=None):
-    # libsndfile writes MP3 strings to 30-byte ID3v1 fields. Use full UTF-16
-    # text frames instead, so a Korean title cannot be split mid-character.
-    def frame(key, value):
-        data = b"\x01\xff\xfe" + value.encode("utf-16-le")
-        return key + len(data).to_bytes(4, "big") + b"\0\0" + data
-
-    tags = (
-        frame(b"TIT2", title)
-        + frame(b"TPE1", artist)
-        + frame(b"TALB", "소리이음 스튜디오")
-    )
-    if source:
-        tags += frame(b"TCOP", source)
-    size = bytes((len(tags) >> shift) & 127 for shift in (21, 14, 7, 0))
-    return b"ID3\x03\x00\x00" + size + tags
 
 
 def korean_parts(song, bus=None):
@@ -199,29 +181,6 @@ def export_take(take, song, kind):
     raise ScoreError("저장 형식을 확인해 주세요.")
 
 
-class Buffer:
-    """Sequential ZIP writer. Drain after every file to cap the working set."""
-
-    def __init__(self):
-        self.chunks = []
-        self.offset = 0
-
-    def tell(self):
-        return self.offset
-
-    def write(self, data):
-        self.chunks.append(data)
-        self.offset += len(data)
-        return len(data)
-
-    def flush(self):
-        pass
-
-    def drain(self):
-        result, self.chunks = self.chunks, []
-        yield from result
-
-
 def files(take, song, mix):
     has_backing = bool(set(take.stems) - {"lead", "harmony"})
     yield "README.txt", credits(song, has_backing)
@@ -253,13 +212,4 @@ def files(take, song, mix):
 
 def archive(take, song):
     mix = take.mix(song.mix)
-
-    def chunks():
-        stream = Buffer()
-        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-            for name, data in files(take, song, mix):
-                zf.writestr(name, data)
-                yield from stream.drain()
-        yield from stream.drain()
-
-    return chunks()
+    return zip_chunks(files(take, song, mix))

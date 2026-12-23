@@ -7,13 +7,13 @@ import math
 import re
 from collections import defaultdict
 from dataclasses import replace
-from threading import RLock
 
 import mido
 from ruamel.yaml import YAML
 
 from .arrange import PATCHES, arrange
 from .compose import fit_chords
+from .midi_io import add_track, decode_midi, midi_bytes
 from .score import (
     HANGUL,
     KEYS,
@@ -33,8 +33,6 @@ from .vocal import CREDIT, TERMS
 
 PPQ = 480
 TICK = PPQ // 4
-# mido temporarily changes its text codec during file reads and writes.
-CODEC = RLock()
 KEY_NAMES = (
     ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"),
     ("Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm"),
@@ -63,15 +61,7 @@ def midi(song):
     meta = mido.MetaMessage
     msg = mido.Message
 
-    def track(items):
-        lane = mido.MidiTrack()
-        last = 0
-        for pos, priority, command in sorted(items, key=lambda x: x[:2]):
-            lane.append(command.copy(time=pos - last))
-            last = pos
-        lane.append(meta("end_of_track", time=song.end * TICK - last))
-        file.tracks.append(lane)
-
+    end_tick = song.end * TICK
     header = [
         (0, 0, meta("track_name", name=song.title)),
         (0, 0, meta("time_signature", numerator=song.meter, denominator=4)),
@@ -85,7 +75,7 @@ def midi(song):
         if not i or b.section != song.bars[i - 1].section:
             header.append((pos, 1, meta("marker", text=SECTIONS[b.section])))
         header.append((pos, 2, meta("text", text="Chord " + b.chord)))
-    track(header)
+    add_track(file, header, end_tick)
     channels = [n for n in range(16) if n != 9]
     used = 0
     for name, events in parts(song).items():
@@ -133,11 +123,8 @@ def midi(song):
                     msg("note_off", channel=channel, note=e.pitch, velocity=0),
                 )
             )
-        track(items)
-    stream = io.BytesIO()
-    with CODEC:
-        file.save(file=stream)
-    return stream.getvalue()
+        add_track(file, items, end_tick)
+    return midi_bytes(file)
 
 
 def ustx(song, backing_ms=None):
@@ -389,11 +376,7 @@ def read_midi(data):
     ):
         raise ScoreError("표준 MIDI 파일을 확인해 주세요. 최대 1MB, 128트랙이에요.")
     try:
-        with CODEC:
-            try:
-                file = mido.MidiFile(file=io.BytesIO(data), charset="utf8")
-            except UnicodeError:
-                file = mido.MidiFile(file=io.BytesIO(data), charset="latin1")
+        file = decode_midi(data)
         if file.type == 2 or file.ticks_per_beat <= 0:
             raise ValueError
     except (
