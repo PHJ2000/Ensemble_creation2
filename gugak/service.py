@@ -14,10 +14,12 @@ from studio.score import ScoreError, flag, integer, obj, text
 
 from .catalog import INDEX, RANGES
 from .example import TUNES, example
-from .export import FORMATS, archive, audio, midi, preview, project
+from .export import FORMATS, archive, audio, midi, preview, project, stream_tracks
 from .listen import transcribe
 from .play import perform
 from .score import Score
+from .song import FORMATS as SONG_FORMATS
+from .song import Song
 
 api = Blueprint("hum", __name__, url_prefix="/api/hum")
 SLOTS = threading.BoundedSemaphore(2)
@@ -136,6 +138,28 @@ def export(kind):
     response.headers["Content-Disposition"] = (
         f'attachment; filename="sorieum-hum.{ext}"'
     )
+    return response
+
+
+@api.post("/song/<kind>")
+@bounded
+def song_file(kind):
+    if kind not in ("check", "play") and kind not in SONG_FORMATS:
+        return {"error": "missing"}, 404
+    song = Song.parse(body())
+    if kind == "check":
+        return song.describe()
+    if kind == "play":
+        stereo, _ = song.render()
+        return Response(
+            stream_tracks({"lead": stereo}, {"song": True}),
+            mimetype="application/octet-stream",
+        )
+    ext, mime = FORMATS[kind]
+    if kind == "project":
+        ext = "song.json"
+    response = Response(song.export(kind), mimetype=mime)
+    response.headers["Content-Disposition"] = f'attachment; filename="sorieum.{ext}"'
     return response
 
 

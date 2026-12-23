@@ -21,6 +21,8 @@ from .listen import transcribe
 from .play import perform
 from .sampler import source
 from .score import RHYTHMS, Score, ScoreError
+from .song import MAX_PARTS, Song
+from .song import VERSION as SONG_VERSION
 
 
 def read_file(path, offset=None, seconds=None):
@@ -51,6 +53,57 @@ def write(path, chunks, force):
     write_output(path, chunks, force=force)
 
 
+def load_json(path):
+    if path.stat().st_size > 2 * 1024 * 1024:
+        raise ScoreError("프로젝트 파일 크기는 2 MiB까지 지원합니다.")
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def save_song(args, kind):
+    if args.with_hum or any(
+        getattr(args, key) is not None
+        for key in (
+            "instrument",
+            "register",
+            "rhythm",
+            "bpm",
+            "ensemble",
+            "expression",
+            "snap",
+            "follow",
+        )
+    ):
+        raise ScoreError(
+            "전체 곡에는 각 구절의 연주 설정만 씁니다. 원음과 일괄 연주 옵션은 빼 주세요."
+        )
+    paths = args.join or [args.song]
+    if len(paths) > MAX_PARTS:
+        raise ScoreError(f"한 번에 {MAX_PARTS}개까지 이을 수 있어요.")
+    if any(
+        p.resolve() == args.output.resolve()
+        or (args.output.exists() and p.samefile(args.output))
+        for p in paths
+    ):
+        raise ScoreError("입력과 출력 경로를 다르게 지정하세요.")
+    if args.song:
+        data = Song.parse(load_json(args.song)).data()
+    else:
+        data = {
+            "version": SONG_VERSION,
+            "sections": [
+                {"score": Score.parse(load_json(p)).data(), "gap": args.gap or 0}
+                for p in paths
+            ],
+        }
+    if args.title:
+        data["title"] = args.title
+    song = Song.parse(data)
+    write(args.output, [song.export(kind)], args.force)
+    print(
+        f"{song.title} · {len(song.sections)}구절 · {song.duration / 1000:.2f}초 · {args.output}"
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="소리이음 · 허밍을 국악기로 연주합니다."
@@ -59,6 +112,11 @@ def main(argv=None):
     mode.add_argument("--example", choices=tuple(TUNES))
     mode.add_argument("--audio", type=Path, help="허밍 녹음 WAV, FLAC, MP3 등")
     mode.add_argument("--project", type=Path, help="편집한 .hum.json 프로젝트")
+    mode.add_argument(
+        "--join", type=Path, nargs="+", help="순서대로 이을 .hum.json 파일들"
+    )
+    mode.add_argument("--song", type=Path, help="여러 구절을 이은 .song.json 프로젝트")
+    parser.add_argument("--gap", type=int, help="--join 구절 사이 쉼 (0~4000 ms)")
     mode.add_argument("--check", action="store_true", help="내장 국악기 파일 검사")
     parser.add_argument(
         "-o", "--output", type=Path, help="WAV, MP3, FLAC, MID, ZIP, JSON"
@@ -87,6 +145,8 @@ def main(argv=None):
     parser.add_argument("--title")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
+    if args.gap is not None and not args.join:
+        parser.error("--gap은 --join과 함께 사용하세요.")
     if args.room and not (args.audio or args.example):
         parser.error("--room은 --audio 또는 --example과 함께 사용하세요.")
     try:
@@ -109,12 +169,12 @@ def main(argv=None):
         kind = {"json": "project", "zip": "pack", "midi": "mid"}.get(kind, kind)
         if kind not in FORMATS:
             parser.error("지원하는 확장자를 지정하세요.")
+        if args.join or args.song:
+            return save_song(args, kind)
         if kind in ("mid", "project") and args.with_hum:
             parser.error("오디오 파일과 ZIP에서 --with-hum을 사용할 수 있어요.")
         if args.project:
-            if args.project.stat().st_size > 2 * 1024 * 1024:
-                raise AudioError("size")
-            data = json.loads(args.project.read_text(encoding="utf-8-sig"))
+            data = load_json(args.project)
             score = Score.parse(data)
             x = None
             if args.with_hum:

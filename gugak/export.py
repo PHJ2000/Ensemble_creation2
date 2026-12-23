@@ -49,11 +49,7 @@ def audio(stereo, score, events, kind="wav"):
 
 def preview(take):
     """One short header followed by planar little-endian PCM for live mixing."""
-    n = len(take.stems["lead"])
     info = {
-        "frames": n,
-        "rate": SR,
-        "buses": list(take.stems),
         "shift": take.score.shift(),
         "credit": attribution(take.events, True),
         "notes": [
@@ -61,10 +57,15 @@ def preview(take):
         ],
         "accents": [e.start for e in take.events if e.patch == "janggu"],
     }
+    return stream_tracks(take.stems, info)
+
+
+def stream_tracks(stems, metadata):
+    info = {**metadata, "frames": len(stems["lead"]), "rate": SR, "buses": list(stems)}
     raw = json.dumps(info, ensure_ascii=False, separators=(",", ":")).encode()
     raw += b" " * (len(raw) % 2)
     yield struct.pack("<I", len(raw)) + raw
-    for data in take.stems.values():
+    for data in stems.values():
         for side in data.T:
             yield np.rint(np.clip(side, -1, 1) * 32767).astype("<i2").tobytes()
 
@@ -74,34 +75,54 @@ def project(score):
 
 
 def midi(score):
-    """Absolute elapsed time and pitch bends. GM names are timbre hints only."""
-    events = arrange(score)
-    beats = RHYTHMS[score.rhythm]
-    us = round(60_000_000 / score.bpm * (2 / 3 if beats else 1))
+    return timeline_midi(score.title, [(score, 0)], markers=False)
+
+
+def timeline_midi(title, parts, *, markers):
+    """Retain each section's local tempo, meter and pitch bends on one timeline."""
     file = mido.MidiFile(type=1, ticks_per_beat=960, charset="utf8")
+    meta = mido.MetaMessage
+    header = [(0, 0, meta("track_name", name=title))]
+    offset = 0
+    all_events = []
+    for index, (score, gap) in enumerate(parts, 1):
+        events = arrange(score)
+        all_events.extend(events)
+        beats = RHYTHMS[score.rhythm]
+        us = round(60_000_000 / score.bpm * (2 / 3 if beats else 1))
+        header.extend(
+            [
+                (offset, 0, meta("set_tempo", tempo=us)),
+                (
+                    offset,
+                    0,
+                    meta(
+                        "time_signature",
+                        numerator=beats * 3 if beats else 4,
+                        denominator=8 if beats else 4,
+                        clocks_per_click=36 if beats else 24,
+                    ),
+                ),
+            ]
+        )
+        if markers:
+            header.append((offset, 0, meta("marker", text=f"{index}. {score.title}")))
+        length = score.duration + (gap if index < len(parts) else 0)
+        offset = _tracks(file, events, offset, us, length, markers)
+    header.append((0, 0, meta("text", text=attribution(all_events))))
+    add_track(file, header, offset)
+    file.tracks.insert(0, file.tracks.pop())
+    return midi_bytes(file)
+
+
+def _tracks(file, events, offset, us, length, bounded):
     meta = mido.MetaMessage
     msg = mido.Message
 
     def tick(ms):
-        return round(ms * 1000 * file.ticks_per_beat / us)
+        return offset + round(ms * 1000 * file.ticks_per_beat / us)
 
-    end_tick = tick(score.duration)
-    header = [
-        (0, 0, meta("track_name", name=score.title)),
-        (0, 0, meta("set_tempo", tempo=us)),
-        (
-            0,
-            0,
-            meta(
-                "time_signature",
-                numerator=beats * 3 if beats else 4,
-                denominator=8 if beats else 4,
-                clocks_per_click=36 if beats else 24,
-            ),
-        ),
-        (0, 0, meta("text", text=attribution(events))),
-    ]
-    add_track(file, header, end_tick, allow_tail=True)
+    end_tick = tick(length)
     groups = defaultdict(list)
     for e in events:
         groups[e.bus, e.patch].append(e)
@@ -114,7 +135,11 @@ def midi(score):
         commands = [(0, 0, meta("track_name", name=INDEX[key]["name"] + " · " + bus))]
         if not drum:
             commands.append(
-                (0, 0, msg("program_change", program=PROGRAM[key], channel=channel))
+                (
+                    offset,
+                    0,
+                    msg("program_change", program=PROGRAM[key], channel=channel),
+                )
             )
             for control, value in (
                 (101, 0),
@@ -126,7 +151,7 @@ def midi(score):
             ):
                 commands.append(
                     (
-                        0,
+                        offset,
                         0,
                         msg(
                             "control_change",
@@ -141,6 +166,10 @@ def midi(score):
             finish = tick(
                 min(e.end, notes[i + 1].start if i + 1 < len(notes) else e.end)
             )
+            if bounded:
+                # Reset bends and release notes before the next patch change.
+                start = min(start, end_tick - 1)
+                finish = min(finish, end_tick)
             finish = max(start + 1, finish)
             commands.extend(
                 [
@@ -176,7 +205,7 @@ def midi(score):
                     (finish, 2, msg("pitchwheel", channel=channel, pitch=0))
                 )
         add_track(file, commands, end_tick, allow_tail=True)
-    return midi_bytes(file)
+    return end_tick
 
 
 def files(take, mix, with_hum):
