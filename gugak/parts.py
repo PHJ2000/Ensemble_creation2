@@ -1,0 +1,244 @@
+"""Route the existing hum arranger and independent transcriptions to named desks."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from statistics import median
+
+from studio.patches import DRUMS as KIT
+from studio.patches import RANGES as REGISTERS
+from studio.samples import CREDIT, SOURCE
+from studio.score import ScoreError, choice, flag
+
+from .arrange import arrange, hit
+from .band import MAX_LAYERS, MAX_SPAN, PERCUSSION, Band, Layer, bus, options
+from .catalog import INDEX, PLUCKED, RANGES, credit
+from .lineup import SOURCES, assign, excerpts
+from .score import DRUMS, RHYTHMS
+
+ATTACKS = {"janggu": "deong", "jing": "jing", "kkwaenggwari": "gaeng", "jwago": "go"}
+
+
+def attribution(events, full=False):
+    keys = {e.patch for e in events}
+    lines = []
+    if keys.intersection(INDEX):
+        lines.append(credit(keys.intersection(INDEX), full))
+    if keys.difference(INDEX):
+        lines.append(f"{CREDIT} · {SOURCE}")
+    return "\n".join(lines)
+
+
+def held(events):
+    # Retain only attacks already present in the recording. In particular a
+    # breath cannot become a sustain and a fast ornament is not duplicated.
+    threshold = max(275, median(n.duration for n in events))
+    chosen = [n for n in events if n.duration >= threshold]
+    return chosen or [max(events, key=lambda n: n.duration)]
+
+
+def source_events(score):
+    guide = replace(score, ensemble="group")
+    result = {"reply": [], "base": [], "mirror": [], **{k: [] for k in DRUMS}}
+    for event in arrange(guide):
+        role = (
+            event.patch
+            if event.patch in DRUMS
+            else "mirror"
+            if event.bus == "lead"
+            else event.bus
+        )
+        result[role].append(event)
+    result["held"] = held(result["mirror"])
+    longs = {n.start for n in result["held"]}
+    result["short"] = [n for n in result["mirror"] if n.start not in longs]
+    return result
+
+
+def revoice(events, key, score, role):
+    if key in PERCUSSION:
+        if key in KIT:
+            return [
+                replace(e, patch=key, pitch=KIT[key], curve=(), levels=())
+                for e in events
+            ]
+        return [
+            e if e.patch == key else hit(e.start, key, ATTACKS[key], e.velocity)
+            for e in events
+        ]
+    if role == "base":
+        # The arranger already placed this line in the bass register.
+        shift = 0
+        if key != events[0].patch:
+            lo, hi = REGISTERS[key]
+            shift = min(
+                (0, 12, -12, 24, 36),
+                key=lambda k: sum(
+                    max(0, lo - e.pitch - k, e.pitch + k - hi) ** 2 for e in events
+                ),
+            )
+    elif role == "reply":
+        shift = score.shift(key, bounds=REGISTERS[key]) - score.shift(events[0].patch)
+    else:
+        shift = score.shift(bounds=REGISTERS[key]) - score.shift()
+    return [
+        replace(e, patch=key, pitch=max(0, min(127, e.pitch + shift))) for e in events
+    ]
+
+
+@dataclass
+class Plan:
+    band: Band
+    parts: list
+    duration: int
+
+    @classmethod
+    def make(cls, band):
+        source = source_events(band.lead)
+        shares = excerpts(source["mirror"], sum(p.role == "share" for p in band.layers))
+        parts = []
+        duration = band.lead.duration
+        for index, layer in enumerate(band.layers):
+            score = layer.score or band.lead
+            if layer.role in ("lead", "mirror"):
+                events = source["mirror"]
+            elif layer.role == "take":
+                # Keep this take's quantization / tempo map, discard all
+                # accompaniment including its original percussion.
+                events = [
+                    e
+                    for e in arrange(replace(score, ensemble="solo"))
+                    if e.bus == "lead"
+                ]
+                if layer.sync == "raw":
+                    duration = max(duration, score.duration + layer.offset)
+            elif layer.role == "share":
+                events = next(shares, [])
+            elif layer.role == "beat":
+                events = source[SOURCES.get(layer.patch, layer.patch)]
+            else:
+                events = source[layer.role]
+            if events:
+                events = layer.align(
+                    revoice(events, layer.patch, score, layer.role), band.lead
+                )
+            part = [replace(e, bus=bus(index)) for e in events]
+            if part:
+                duration = max(
+                    duration,
+                    max(
+                        e.start + (1 if e.patch in PERCUSSION else e.duration)
+                        for e in part
+                    ),
+                )
+            parts.append(part)
+        if duration > MAX_SPAN:
+            raise ScoreError(
+                "시작 위치를 조정해서 합주가 35초 안에 들어오도록 해 주세요."
+            )
+        return cls(band, parts, duration)
+
+    def events(self, selected=None):
+        return [
+            e
+            for i, part in enumerate(self.parts)
+            if selected is None or i in selected
+            for e in part
+        ]
+
+    def describe(self):
+        return {
+            "duration": self.duration,
+            "credit": attribution(self.events(), True),
+            "tracks": [
+                [[e.start, e.duration, e.pitch, e.velocity] for e in part]
+                for part in self.parts
+            ],
+        }
+
+
+def pick_lead(score):
+    long = sum(n.duration for n in score.notes if n.duration >= 450)
+    sustained = long >= 0.48 * sum(n.duration for n in score.notes)
+    candidates = (
+        ("haegeum", "daegeum", "ajaeng", "danso", "piri")
+        if sustained
+        else ("gayageum", "yanggeum", "geomungo", "gayageum25")
+    )
+
+    def cost(key):
+        lo, hi = RANGES[key]
+        shift = score.shift(key)
+        center = (lo + hi) / 2
+        return sum(
+            min(n.duration, 800)
+            * (
+                4 * max(0, lo - n.pitch - shift, n.pitch + shift - hi)
+                + abs(n.pitch + shift - center) * 0.07
+                + abs(shift) * 0.1
+            )
+            for n in score.notes
+        )
+
+    return min(candidates, key=cost), sustained
+
+
+def recommend(band, raw):
+    """Replace only unlocked linked parts. A recorded part is always protected."""
+    blend = choice(raw.get("palette", "korean"), ("korean", "mixed"), "편성")
+    mixed = blend == "mixed"
+    if mixed and not options()["orchestra"]:
+        raise ScoreError("관현악 음원을 설치하거나 국악 편성을 선택하세요.")
+    main, *others = band.layers
+    score = band.lead
+    key, sustained = pick_lead(score)
+    if not flag(raw.get("chooseLead", False)) or main.locked:
+        key = main.patch
+    rhythm = choice(raw.get("rhythm", "auto"), ("auto", *RHYTHMS), "장단")
+    if rhythm == "auto":
+        rhythm = score.rhythm if "rhythm" not in raw else "none"
+        if rhythm == "none":
+            rate = len(score.notes) * 1000 / score.duration
+            rhythm = (
+                "free"
+                if sustained and rate < 1.9
+                else "jajinmori"
+                if rate > 4.5
+                else "gutgeori"
+            )
+    score = replace(
+        score, instrument=key if key in RANGES else score.instrument, rhythm=rhythm
+    )
+    layers = [replace(main, patch=key, score=score)]
+    layers.extend(p for p in others if p.score or p.locked)
+    roles = {(p.role, p.patch if p.role == "beat" else "") for p in layers}
+    sources = source_events(score)
+    if "lineup" in raw:
+        chosen = assign(raw["lineup"], layers, sources)
+        return replace(band, layers=(*layers, *chosen))
+    plucked = key in PLUCKED or key in {"harp", "piano"}
+    reply = (
+        ("flute" if plucked else "harp")
+        if mixed
+        else ("haegeum" if plucked else "gayageum")
+    )
+    low = "cello" if mixed else "geomungo" if key != "geomungo" else "gayageum25"
+    color = "viola" if mixed else "daegeum" if key != "daegeum" else "danso"
+    for role, patch, gain, pan in [
+        ("reply", reply, 55, 29),
+        ("base", low, 54, -23),
+        ("held", color, 30, -44),
+        ("beat", "janggu", 47, -12),
+        ("beat", "jwago", 32, 13),
+        ("beat", "jing", 30, 34),
+        ("beat", "kkwaenggwari", 22, 52),
+    ]:
+        group = role, patch if role == "beat" else ""
+        if (
+            group in roles
+            or len(layers) == MAX_LAYERS
+            or not sources[patch if role == "beat" else role]
+        ):
+            continue
+        layers.append(Layer(patch, role, gain=gain, pan=pan))
+    return replace(band, layers=tuple(layers))

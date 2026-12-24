@@ -60,7 +60,7 @@
     }
     return pack(mono);
   }
-  async function restore(audio) {
+  async function restore(audio, { pcmOnly = false } = {}) {
     if (typeof audio !== "string" || audio.length > 2097152)
       throw Error("settings");
     let raw;
@@ -79,8 +79,10 @@
       length < 0.3 * rate ||
       length > 30 * rate ||
       !header(length).every((value, i) => bytes[i] === value)
-    )
+    ) {
+      if (pcmOnly) throw Error("wav");
       return decode(blob);
+    }
     const view = new DataView(bytes.buffer, headerSize);
     const samples = new Float32Array(length);
     for (let i = 0; i < length; i++)

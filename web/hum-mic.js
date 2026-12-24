@@ -127,6 +127,7 @@ export class Microphone {
     this.monitor = null;
     clearTimeout(this.limit);
     clearInterval(this.watch);
+    if (this.recording) this.options?.onStop?.();
     this.recording = false;
     this.blocks = [];
     if (this.node?.port) this.node.port.onmessage = null;
@@ -295,10 +296,11 @@ export class Microphone {
     this.count = 0;
     this.blocks = [];
     this.recording = true;
+    this.options?.onStart?.();
     $("device").disabled = true;
     $("micDisplay").classList.add("rec");
     $("micTip").textContent =
-      "반주 없이 불러 주세요. 마치면 국악기로 연주해요.";
+      this.options?.tip || "반주 없이 불러 주세요. 마치면 국악기로 연주해요.";
     $("start").classList.add("stop");
     $("start").textContent = "마치고 연주";
     icon($("start"), "stop");

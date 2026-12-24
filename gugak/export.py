@@ -17,7 +17,7 @@ from studio.score import SR
 
 from .arrange import arrange
 from .catalog import INDEX, PROGRAM, attribution
-from .score import DRUMS, RHYTHMS
+from .score import RHYTHMS
 
 FORMATS = {
     "wav": ("wav", "audio/wav"),
@@ -29,9 +29,9 @@ FORMATS = {
 }
 
 
-def audio(stereo, score, events, kind="wav"):
+def audio(stereo, score, events, kind="wav", *, credits=None):
     title = score.title
-    source = attribution(events, True)
+    source = attribution(events, True) if credits is None else credits
     out = io.BytesIO()
     params = {"format": kind.upper(), "samplerate": SR, "channels": 2}
     if kind == "mp3":
@@ -60,8 +60,14 @@ def preview(take):
     return stream_tracks(take.stems, info)
 
 
-def stream_tracks(stems, metadata):
-    info = {**metadata, "frames": len(stems["lead"]), "rate": SR, "buses": list(stems)}
+def stream_tracks(stems, metadata, *, frames=None, buses=None):
+    # A partial preview may send no PCM at all (e.g. only track order changed).
+    info = {
+        **metadata,
+        "frames": len(stems["lead"]) if frames is None else frames,
+        "rate": SR,
+        "buses": list(stems) if buses is None else buses,
+    }
     raw = json.dumps(info, ensure_ascii=False, separators=(",", ":")).encode()
     raw += b" " * (len(raw) % 2)
     yield struct.pack("<I", len(raw)) + raw
@@ -115,7 +121,7 @@ def timeline_midi(title, parts, *, markers):
     return midi_bytes(file)
 
 
-def _tracks(file, events, offset, us, length, bounded):
+def _tracks(file, events, offset, us, length, bounded, *, desks=None):
     meta = mido.MetaMessage
     msg = mido.Message
 
@@ -126,19 +132,41 @@ def _tracks(file, events, offset, us, length, bounded):
     groups = defaultdict(list)
     for e in events:
         groups[e.bus, e.patch].append(e)
-    channels = iter(range(9))
+    channels = (i for i in range(16) if i != 9)
     for (bus, key), notes in sorted(
         groups.items(), key=lambda pair: pair[0][0] != "lead"
     ):
-        drum = key in DRUMS
+        if desks is None:
+            label = INDEX[key]["name"] + " · " + bus
+            program = PROGRAM.get(key)
+        else:
+            label, program, gain, pan = desks[bus]
+        drum = program is None
         channel = 9 if drum else next(channels)
-        commands = [(0, 0, meta("track_name", name=INDEX[key]["name"] + " · " + bus))]
+        commands = [(0, 0, meta("track_name", name=label))]
         if not drum:
+            if desks is not None:
+                for control, value in (
+                    (7, round(127 * gain / 120)),
+                    (10, round(127 * (pan + 100) / 200)),
+                ):
+                    commands.append(
+                        (
+                            offset,
+                            0,
+                            msg(
+                                "control_change",
+                                control=control,
+                                value=value,
+                                channel=channel,
+                            ),
+                        )
+                    )
             commands.append(
                 (
                     offset,
                     0,
-                    msg("program_change", program=PROGRAM[key], channel=channel),
+                    msg("program_change", program=program, channel=channel),
                 )
             )
             for control, value in (

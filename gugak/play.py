@@ -21,7 +21,7 @@ BALANCE = {"lead": 1.05, "reply": 0.62, "base": 0.67, "drums": 0.65, "metal": 0.
 TAIL = 1650
 
 
-def stem(events, bus, n, space):
+def stem(events, bus, n, space, *, center=False):
     y = np.zeros(n, np.float32)
     for e in events:
         if e.bus != bus:
@@ -29,7 +29,7 @@ def stem(events, bus, n, space):
         sound, pre = voice(e)
         put(y, sound, round(e.start * 0.001 * SR) - pre)
     # Tame the close microphone's most prominent bow / reed resonance.
-    if bus in ("lead", "reply"):
+    if center or bus in ("lead", "reply"):
         patch = next(e.patch for e in events if e.bus == bus)
         band = {
             "haegeum": (1590, 0.28),
@@ -39,8 +39,13 @@ def stem(events, bus, n, space):
         if band:
             bell = signal.iirpeak(band[0], 1.28, fs=SR)
             y -= signal.lfilter(*bell, y) * band[1]
-    y *= BALANCE[bus]
-    stereo = seat(y, PAN[bus])
+    if not center:
+        y *= BALANCE[bus]
+    return finish_stem(seat(y, 0 if center else PAN[bus]), y, space)
+
+
+def finish_stem(stereo, y, space):
+    n = len(stereo)
     if space:
         impulse = room("chamber")
         for ch in (0, 1):
@@ -64,14 +69,18 @@ class Performance:
                 continue
             master += stereo * (self.score.mix[bus] / 100)
         if hum is not None:
-            ref = soxr.resample(hum, INPUT_RATE, SR)
-            if abs(len(ref) - self.score.duration * 0.001 * SR) > SR * 0.003:
-                raise ScoreError("허밍 녹음과 프로젝트의 길이가 달라요.")
-            scale = reference_gain(hum) * self.score.mix["hum"] / 100
-            master[: len(ref)] += ref[:, None] * scale
+            ref = reference(hum, self.score.duration)
+            master[: len(ref)] += ref[:, None] * (self.score.mix["hum"] / 100)
         if not np.any(master):
             raise ScoreError("한 트랙 이상 음량을 올려 주세요.")
         return protect(master)
+
+
+def reference(hum, duration):
+    ref = soxr.resample(hum, INPUT_RATE, SR)
+    if abs(len(ref) - duration * 0.001 * SR) > SR * 0.003:
+        raise ScoreError("허밍 녹음과 프로젝트의 길이가 달라요.")
+    return ref * reference_gain(hum)
 
 
 def reference_gain(samples):

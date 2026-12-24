@@ -1,11 +1,14 @@
 export async function request(path, data, signal, retries = 0) {
+  const binary = typeof Blob !== "undefined" && data instanceof Blob;
   const res = await fetch(
     "/api/hum/" + path,
     data
       ? {
           method: "POST",
-          headers: { "X-Sorieum": "1", "Content-Type": "application/json" },
-          body: JSON.stringify(data),
+          headers: binary
+            ? { "X-Sorieum": "1" }
+            : { "X-Sorieum": "1", "Content-Type": "application/json" },
+          body: binary ? data : JSON.stringify(data),
           signal,
         }
       : { signal },
@@ -35,13 +38,23 @@ export async function parse(...args) {
   return (await request(...args)).json();
 }
 
-export async function readProject(file) {
-  if (file.size > 2 * 1024 * 1024) throw Error("size");
+export async function readProject(file, localBand = null) {
+  // Ordinary projects keep their 2 MiB cap. A local copy with twelve
+  // 30-second PCM takes is larger, but never goes to the score endpoint.
+  const small = 2 * 1024 * 1024;
+  if (file.size > (localBand ? 12 : 1) * small) throw Error("size");
+  let data;
   try {
-    return JSON.parse(await file.text());
+    data = JSON.parse(await file.text());
   } catch {
     throw Error("settings");
   }
+  if (
+    file.size > small &&
+    (data?.version !== localBand || !Array.isArray(data.recordings))
+  )
+    throw Error("size");
+  return data;
 }
 
 export async function loadExample(key, signal) {

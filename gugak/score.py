@@ -107,11 +107,11 @@ class Score:
     def anchor(self):
         return self.notes[0].start + self.beat
 
-    def shift(self, patch=None):
+    def shift(self, patch=None, *, bounds=None):
         """Transpose a whole phrase, never isolated low or high notes."""
         if patch is None and self.register != "auto":
             return {"same": 0, "down": -12, "up": 12}[self.register]
-        lo, hi = RANGES[patch or self.instrument]
+        lo, hi = bounds or RANGES[patch or self.instrument]
 
         def cost(k):
             outside = sum(

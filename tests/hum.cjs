@@ -1203,3 +1203,400 @@ test("comparison respects mute and stays unavailable in a score without a record
   await waitForTake(p);
   assert.equal(await p.locator("#compare").isVisible(), false);
 });
+
+async function bandReady(p, n, sound = false) {
+  await p.waitForFunction(
+    ([count, ready]) => {
+      const rows = document.querySelectorAll("#bandTracks li").length;
+      return (
+        (count ? rows === count : rows > 0) &&
+        !document.querySelector("#bandControls").disabled &&
+        (!ready || !document.querySelector("#bandSeek").disabled)
+      );
+    },
+    [n, sound],
+    { timeout: 25000 },
+  );
+}
+async function bandExample(t, init, width = 1280) {
+  const p = await pageFor(t, width, init);
+  p.setDefaultTimeout(20000);
+  await p.click("#bandStart");
+  await p.click("#bandExample");
+  await bandReady(p, 8);
+  return p;
+}
+async function bandDownload(p, kind = "project", include = false) {
+  if (kind !== "project") await p.selectOption("#bandFormat", kind);
+  if (include) await p.check("#bandInclude");
+  const ready = p.waitForEvent("download");
+  await p.click(kind === "project" ? "#bandSave" : "#bandExport");
+  return readFile(await (await ready).path());
+}
+async function bandFile(p, button, files) {
+  const ready = p.waitForEvent("filechooser");
+  await p.click(button);
+  await (await ready).setFiles(files);
+}
+async function bandInput(p, key) {
+  return {
+    name: key + ".wav",
+    mimeType: "audio/wav",
+    buffer: await (
+      await p.request.get(root + "/api/hum/example/" + key)
+    ).body(),
+  };
+}
+test("band: one clock, twelve chosen tracks, solo, pan and undo without rerenders", async (t) => {
+  const p = await bandExample(t);
+  const renders = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("band/play")) renders.push(1);
+  });
+  await p.click("#bandAdd");
+  for (const key of ["piri", "gayageum25", "haegeum", "yanggeum"])
+    await p.check('#bandChoices [value="' + key + '"]');
+  assert.ok(await p.isDisabled('#bandChoices [value="geomungo"]'));
+  await p.click("#bandPickAdd");
+  await bandReady(p, 12, true);
+  assert.ok(await p.isDisabled("#bandAdd"));
+  const count = renders.length;
+  await p.click("#bandPlay");
+  await p.waitForFunction(
+    () => +document.querySelector("#bandSeek").value > 100,
+  );
+  await p.locator('#bandTracks [data-key="solo"]').nth(10).click();
+  await p.locator('#bandTracks [data-key="mute"]').nth(11).click();
+  await p.locator("#bandPan").press("End");
+  await p.locator("#bandTracks input").last().press("Home");
+  await p.click("#bandUndo");
+  assert.equal(await p.locator("#bandTracks input").last().inputValue(), "60");
+  await p.click("#bandRedo");
+  assert.equal(await p.locator("#bandTracks input").last().inputValue(), "0");
+  assert.equal(renders.length, count);
+  const result = JSON.parse(await bandDownload(p));
+  assert.equal(result.layers.length, 12);
+  assert.equal(result.layers[10].solo, true);
+  assert.equal(result.layers[11].pan, 100);
+  assert.equal(result.layers[11].mute, true);
+  assert.ok(!JSON.stringify(result).includes('"audio"'));
+  await p.click("#bandMixReset");
+  assert.equal(
+    await p.locator('#bandTracks .bandSwitch[aria-pressed="true"]').count(),
+    0,
+  );
+  await p.click("#bandRemove");
+  await bandReady(p, 11);
+  await p.click("#bandUndo");
+  await bandReady(p, 12);
+});
+test("band: files replace only the chosen layer, survive a new recommendation and reopen", async (t) => {
+  const p = await bandExample(t);
+  const original = JSON.parse(await bandDownload(p));
+  const ripple = await bandInput(p, "ripple"),
+    spring = await bandInput(p, "spring");
+  await p.locator("#bandTracks .bandId").nth(1).click();
+  await bandFile(p, "#bandSwap", ripple);
+  await p.waitForFunction(
+    () => document.getElementById("bandSource").textContent === "ripple",
+  );
+  await p.selectOption("#bandSync", "first");
+  await bandReady(p, 8);
+  await p.fill("#bandOffset", "80");
+  await p.press("#bandOffset", "Tab");
+  await bandReady(p, 8);
+  await p.locator("#bandTracks select").nth(1).selectOption("haegeum");
+  await bandReady(p, 8);
+  const changed = JSON.parse(await bandDownload(p));
+  assert.equal(changed.layers[1].score.title, "ripple");
+  assert.equal(changed.layers[1].sync, "first");
+  assert.equal(changed.layers[1].offset, 80);
+  assert.equal(changed.layers[1].patch, "haegeum");
+  assert.deepEqual(changed.layers[0], original.layers[0]);
+  assert.deepEqual(changed.layers.slice(2), original.layers.slice(2));
+  await bandFile(p, "#bandImport", [ripple, spring]);
+  await bandReady(p, 10);
+  await p.click("#bandRecommend");
+  await bandReady(p, 11);
+  const project = JSON.parse(await bandDownload(p));
+  assert.deepEqual(project.layers[1], changed.layers[1]);
+  assert.equal(project.layers[3].score.title, "spring");
+  await p.click("#bandClose");
+  await bandFile(p, "#open", documentFile("takes.band.json", project));
+  // The previous draft also had eleven tracks. Wait for the new file to
+  // finish validation rather than accepting the hidden, previous list.
+  await p.waitForFunction(
+    () =>
+      document.getElementById("bandDialog").open &&
+      document.getElementById("bandState").textContent === "저장됨",
+  );
+  await bandReady(p, 11);
+  assert.equal(await p.textContent("#bandState"), "저장됨");
+  assert.ok(await p.isHidden("#bandReference"));
+  await p.locator("#bandTracks .bandId").nth(3).click();
+  await p.click("#bandMain");
+  await bandReady(p, 11);
+  const moved = JSON.parse(await bandDownload(p));
+  assert.equal(moved.layers[0].score.title, "spring");
+  assert.equal(moved.layers[3].score.title, "바람길");
+});
+test("band: real play transport and guide with one virtual microphone at a time", async (t) => {
+  const p = await bandExample(t, virtualMic);
+  await bandReady(p, 8, true);
+  await p.locator("#bandTracks .bandId").nth(2).click();
+  await p.check("#bandGuide");
+  await p.click("#bandReplace");
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForFunction(
+    () => +document.querySelector("#bandSeek").value > 480,
+  );
+  await p.waitForTimeout(380);
+  await p.click("#start");
+  await p.waitForFunction(
+    () => document.querySelector("#bandRole").value === "take",
+  );
+  await bandReady(p, 8);
+  const b = JSON.parse(await bandDownload(p));
+  assert.equal(b.layers[2].score.notes[0].pitch, 57);
+  assert.equal(b.layers[2].patch, "geomungo");
+  assert.equal(b.layers[2].role, "take");
+  assert.ok(
+    await p.evaluate(() =>
+      window.fake.tracks.every((t) => t.readyState === "ended"),
+    ),
+  );
+  assert.equal(await p.getAttribute("#bandPlay", "title"), "재생");
+});
+test("band: fresh recording first, responsive mixer and one-click jump to the selected track", async (t) => {
+  const p = await pageFor(t, 375, virtualMic);
+  await p.click("#band");
+  await p.click("#bandRecord");
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForTimeout(950);
+  await p.click("#start");
+  await bandReady(p, 0, true);
+  await p.locator("#bandTracks .bandId").nth(1).click();
+  assert.match(await p.textContent("#bandSelected"), /^02 /);
+  await p.click("#bandReturn");
+  for (const width of [320, 375, 420, 721, 945, 1024, 1300]) {
+    await p.setViewportSize({ width, height: 800 });
+    assert.deepEqual(
+      await p.evaluate(() =>
+        ["#bandDialog", "#bandBoard", "#bandTracks", "#bandDetail"].filter(
+          (sel) => {
+            const el = document.querySelector(sel);
+            return el.scrollWidth > el.clientWidth + 2;
+          },
+        ),
+      ),
+      [],
+      String(width),
+    );
+  }
+  await p.click("#bandAdd");
+  await p.setViewportSize({ width: 320, height: 650 });
+  assert.ok(
+    await p
+      .locator("#bandPicker")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 2),
+  );
+});
+test("band: optional reference, raw voice exclusion, project confirmation, MIDI and multitrack package", async (t) => {
+  const p = await pageFor(t, 1280, virtualMic);
+  p.setDefaultTimeout(20000);
+  await p.click("#band");
+  await p.click("#bandRecord");
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForTimeout(920);
+  await p.click("#start");
+  await bandReady(p, 0, true);
+  const data = JSON.parse(await bandDownload(p));
+  assert.ok(!JSON.stringify(data).includes('"audio"'));
+  await p.click("#bandNotice .confirm-save");
+  assert.equal(await p.textContent("#bandState"), "저장됨");
+  const alone = await bandDownload(p, "wav"),
+    withVoice = await bandDownload(p, "wav", true);
+  assert.equal(alone.subarray(0, 4).toString(), "RIFF");
+  assert.notDeepEqual(alone, withVoice);
+  const mid = await bandDownload(p, "mid");
+  assert.equal(mid.subarray(0, 4).toString(), "MThd");
+  assert.equal(mid.readUInt16BE(10), data.layers.length + 1);
+  const stem = await bandDownload(p, "stem");
+  assert.equal(stem.subarray(0, 4).toString(), "RIFF");
+  const pack = await bandDownload(p, "pack");
+  assert.equal(pack.subarray(0, 2).toString(), "PK");
+  assert.ok(pack.includes(Buffer.from("project.band.json")));
+  assert.ok(!pack.includes(Buffer.from("lead.wav")));
+});
+
+test("band: a private copy restores only each track's own microphone audio locally", async (t) => {
+  const p = await bandExample(t);
+  await bandFile(p, "#bandImport", [
+    await bandInput(p, "spring"),
+    await bandInput(p, "ripple"),
+  ]);
+  await bandReady(p, 10, true);
+  const id = p.locator("#bandTracks .bandId");
+  await id.nth(8).click();
+  await p.click("#bandListen");
+  assert.equal(await p.getAttribute("#bandListen", "aria-pressed"), "true");
+  await id.nth(9).click();
+  assert.equal(await p.getAttribute("#bandListen", "aria-pressed"), "false");
+  await p.click("#bandListen");
+  await p.click("#bandPlay");
+  assert.equal(await p.getAttribute("#bandListen", "aria-pressed"), "false");
+  await p.waitForFunction(() => +document.querySelector("#bandSeek").value > 0);
+  await p.click("#bandPlay");
+  const outgoing = [];
+  p.on("request", (r) => {
+    if (r.method() === "POST" && r.url().includes("/api/hum/band/")) {
+      const body = r.postDataBuffer();
+      outgoing.push([body?.length || 0, !!body?.includes('"recordings"')]);
+    }
+  });
+  const file = await bandDownload(p, "private");
+  assert.ok(file.length > 2 * 1024 * 1024);
+  const copy = JSON.parse(file);
+  assert.equal(copy.recordings.length, 10);
+  assert.equal(copy.recordings.filter(Boolean).length, 3);
+  assert.notEqual(copy.recordings[8], copy.recordings[9]);
+  const clean = JSON.parse(await bandDownload(p));
+  assert.equal(clean.recordings, undefined);
+  assert.deepEqual(copy.layers, clean.layers);
+  await p.click("#bandClose");
+  await bandFile(p, "#open", documentFile("local.band.json", copy));
+  await p.waitForFunction(
+    () =>
+      document.querySelector("#bandDialog").open &&
+      document.querySelector("#bandState").textContent === "저장됨",
+  );
+  await bandReady(p, 10, true);
+  assert.ok(await p.isVisible("#bandReference"));
+  await id.nth(8).click();
+  assert.ok(await p.isVisible("#bandListen"));
+  const saved = JSON.parse(await bandDownload(p, "private"));
+  assert.deepEqual(saved, copy);
+  assert.ok(outgoing.length);
+  assert.ok(
+    outgoing.every(
+      ([length, includes]) => !includes && length < 2 * 1024 * 1024,
+    ),
+  );
+  const invalid = { ...copy, recordings: copy.recordings.slice() };
+  invalid.recordings[3] = invalid.recordings[0];
+  await bandFile(p, "#bandLoad", documentFile("invalid.band.json", invalid));
+  await p.waitForFunction(() =>
+    document.querySelector("#bandNotice").textContent.includes("연결된 트랙"),
+  );
+  const kept = JSON.parse(await bandDownload(p, "private"));
+  assert.deepEqual(kept, copy);
+});
+test("band: note editor keeps the chosen take, raw audio, phase and pan", async (t) => {
+  const p = await bandExample(t);
+  await bandFile(p, "#bandImport", [await bandInput(p, "spring")]);
+  await bandReady(p, 9);
+  await p.selectOption("#bandSync", "first");
+  await bandReady(p, 9);
+  await p.fill("#bandOffset", "250");
+  await p.press("#bandOffset", "Tab");
+  await bandReady(p, 9);
+  await p.locator("#bandPan").press("End");
+  const a = JSON.parse(await bandDownload(p, "private"));
+  await p.click("#bandEdit");
+  await waitForTake(p);
+  assert.equal(await p.inputValue("#title"), "spring");
+  await p.fill("#title", "수정한 트랙");
+  await p.press("#title", "Tab");
+  await p.click("#band");
+  await bandReady(p, 9);
+  await p.click("#bandCurrent");
+  await p.waitForFunction(
+    () => document.querySelector("#bandSource").textContent === "수정한 트랙",
+  );
+  const b = JSON.parse(await bandDownload(p, "private"));
+  const changed = structuredClone(a);
+  changed.layers[8].score.title = "수정한 트랙";
+  assert.deepEqual(b, changed);
+});
+
+test("band: pick the lineup, preserve a locked take and assign distinct existing parts", async (t) => {
+  const p = await bandExample(t);
+  const selected = [
+    "haegeum",
+    "geomungo",
+    "gayageum25",
+    "danso",
+    "janggu",
+    "jing",
+    "piri",
+    "ajaeng",
+  ];
+  await p.locator("#bandTracks .bandId").nth(1).click();
+  await p.check("#bandLock");
+  await bandFile(p, "#bandImport", [await bandInput(p, "spring")]);
+  await bandReady(p, 9);
+  const first = JSON.parse(await bandDownload(p));
+  await p.click("#bandLineup");
+  for (const key of selected)
+    await p.check('#bandChoices [value="' + key + '"]');
+  await p.click("#bandPickAdd");
+  await bandReady(p, 11, true);
+  const next = JSON.parse(await bandDownload(p));
+  assert.deepEqual(next.layers.slice(0, 3), [
+    first.layers[0],
+    first.layers[1],
+    first.layers[8],
+  ]);
+  assert.deepEqual(
+    next.layers.slice(3).map((x) => x.patch),
+    selected,
+  );
+  const roles = new Set(next.layers.slice(3).map((x) => x.role));
+  assert.ok(
+    ["beat", "held", "short", "base", "share"].every((role) => roles.has(role)),
+  );
+  await p.locator("#bandTracks .bandId").nth(9).click();
+  const midi = await bandDownload(p, "part");
+  assert.equal(midi.toString("ascii", 0, 4), "MThd");
+  assert.equal(midi.readUInt16BE(10), 2);
+  assert.ok(midi.includes(Buffer.from("10 향피리")));
+});
+test("band: changing one patch reuses all other buffers and keeps playback position", async (t) => {
+  const p = await bandExample(t);
+  await bandReady(p, 8, true);
+  const response = () =>
+    p.waitForResponse((r) => r.url().endsWith("/band/play") && r.ok());
+  const keys = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/band/play")) keys.push(r.postDataJSON().previous);
+  });
+  await p.locator("#bandSeek").press("End");
+  await p.locator("#bandSeek").press("ArrowLeft");
+  const mark = +(await p.inputValue("#bandSeek"));
+  await p.click("#bandLoop");
+  const r = response();
+  await p.locator("#bandTracks select").nth(1).selectOption("piri");
+  const data = await (await r).body();
+  const info = JSON.parse(
+    data.subarray(4, 4 + data.readUInt32LE(0)).toString(),
+  );
+  assert.equal(keys[0].length, 8);
+  assert.deepEqual(info.updated, ["t1"]);
+  await bandReady(p, 8, true);
+  assert.equal(+(await p.inputValue("#bandSeek")), mark);
+  assert.equal(await p.getAttribute("#bandLoop", "aria-pressed"), "true");
+  await p.uncheck("#bandFocus");
+  await bandReady(p, 8, true);
+  const result = JSON.parse(await bandDownload(p));
+  assert.equal(result.foreground, false);
+  await p.click("#bandUndo");
+  await bandReady(p, 8, true);
+  assert.ok(await p.isChecked("#bandFocus"));
+  await p.click("#bandClose");
+  await p.click("#band");
+  await bandReady(p, 8, true);
+  assert.deepEqual(keys.at(-1), []);
+});

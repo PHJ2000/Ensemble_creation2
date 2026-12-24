@@ -1,3 +1,4 @@
+import { icon, press } from "./ui.js";
 import { softLimit } from "./player.js";
 import { clamp } from "./music-display.js";
 
@@ -32,27 +33,67 @@ export class Preview {
   }
 }
 
-function unpack(ctx, data) {
+function unpack(ctx, data, previous) {
   const view = new DataView(data);
   const count = view.getUint32(0, true);
   const info = JSON.parse(
     new TextDecoder().decode(new Uint8Array(data, 4, count)),
   );
   const frames = info.frames;
+  const band = info.band === true;
+  const partial = band && info.updated !== undefined;
+  const changed = partial ? info.updated : info.buses;
+  const valid =
+    Array.isArray(info.buses) &&
+    (band
+      ? info.buses.length > 0 &&
+        info.buses.length <= 12 &&
+        info.buses.every((id, i) => id === (i ? "t" + i : "lead"))
+      : info.buses.length <= 5 &&
+        new Set(info.buses).size === info.buses.length &&
+        info.buses.every((id) =>
+          ["lead", "reply", "base", "drums", "metal"].includes(id),
+        ));
   if (
     info.rate !== 44100 ||
     frames >
-      44100 * (info.song === true && info.buses.length === 1 ? 182 : 33) ||
+      44100 *
+        (band
+          ? 37
+          : info.song === true && info.buses?.length === 1
+            ? 182
+            : 33) ||
     frames < 1 ||
-    info.buses.length > 5 ||
+    !valid ||
+    !Number.isInteger(frames) ||
     !info.buses.includes("lead") ||
-    data.byteLength !== count + 4 + info.buses.length * 4 * frames
+    !Array.isArray(changed) ||
+    (partial &&
+      (!Array.isArray(info.keys) ||
+        info.keys.length !== info.buses.length ||
+        !info.keys.every(
+          (key) => typeof key === "string" && key.length === 64,
+        ) ||
+        changed.length > info.buses.length ||
+        !changed.every(
+          (bus, i) =>
+            info.buses.indexOf(bus) >
+            (i ? info.buses.indexOf(changed[i - 1]) : -1),
+        ))) ||
+    data.byteLength !== count + 4 + changed.length * 4 * frames
   )
     throw Error("연주 데이터를 다시 받아 주세요.");
   const output = {};
   let base = 4 + count;
   const little = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-  for (const bus of info.buses) {
+  for (const [index, bus] of info.buses.entries()) {
+    if (!changed.includes(bus)) {
+      const prior = previous?.get(info.keys[index]);
+      if (!prior || prior.length !== frames || prior.sampleRate !== info.rate)
+        throw Error("트랙 미리보기를 다시 불러 주세요.");
+      output[bus] = prior;
+      continue;
+    }
     const track = ctx.createBuffer(2, frames, info.rate);
     for (let side = 0; side < 2; side++) {
       const raw = new Int16Array(data, base, frames);
@@ -67,6 +108,47 @@ function unpack(ctx, data) {
   return { info, output };
 }
 
+// A user's original recording, without time alignment or MIDI playback.
+// Reuse one context and limiter with the main player. Only one may play.
+export class ClipPlayer {
+  constructor(player, button, label) {
+    Object.assign(this, { player, button, label });
+  }
+  reflect(on) {
+    press(this.button, on);
+    this.button.textContent = on ? "듣기 정지" : this.label;
+    icon(this.button, on ? "stop" : "play");
+  }
+  stop() {
+    const source = this.source;
+    if (!source) return;
+    this.source = null;
+    source.onended = null;
+    try {
+      source.stop();
+    } catch {}
+    source.disconnect();
+    this.reflect(false);
+  }
+  toggle(samples) {
+    if (this.source) return this.stop();
+    if (!samples?.length) return;
+    this.player.pause();
+    this.player.open();
+    const ctx = this.player.ctx;
+    const buffer = ctx.createBuffer(1, samples.length, Sori.rate);
+    buffer.copyToChannel(samples, 0);
+    const source = (this.source = ctx.createBufferSource());
+    source.buffer = buffer;
+    source.connect(this.player.output);
+    source.onended = () => {
+      if (this.source === source) this.stop();
+    };
+    source.start();
+    this.reflect(true);
+  }
+}
+
 export class Transport {
   constructor(paint, stalled) {
     this.stalled = stalled;
@@ -78,6 +160,8 @@ export class Transport {
     this.loop = null;
     this.sounds = [];
     this.comparison = null;
+    this.pans = {};
+    this.panners = {};
     this.rendered = null;
     this.volumes = {};
   }
@@ -98,13 +182,14 @@ export class Transport {
     this.pause();
     this.loop = null;
     this.rendered = null;
+    this.pans = {};
     this.at = this.length = 0;
     this.mode = "music";
     this.only = null;
   }
-  load(bytes, source, mix) {
+  load(bytes, source, mix, previous = null) {
     const ctx = this.init();
-    const decoded = unpack(ctx, bytes);
+    const decoded = unpack(ctx, bytes, previous);
     if (source) {
       const buf = ctx.createBuffer(1, source.samples.length, Sori.rate);
       const dest = buf.getChannelData(0);
@@ -137,6 +222,14 @@ export class Transport {
     if (!source) this.mode = "music";
     this.paint(this.at, false);
     return decoded.info;
+  }
+  updatePan(pans) {
+    this.pans = pans;
+    for (const [id, panner] of Object.entries(this.panners)) {
+      const t = this.ctx.currentTime;
+      panner.pan.cancelScheduledValues(t);
+      panner.pan.setTargetAtTime((pans[id] || 0) / 100, t, 0.009);
+    }
   }
   updateMix(mix) {
     this.mix = mix;
@@ -173,6 +266,8 @@ export class Transport {
       item.disconnect();
     }
     for (const gain of Object.values(this.volumes)) gain.disconnect();
+    for (const panner of Object.values(this.panners)) panner.disconnect();
+    this.panners = {};
     this.volumes = {};
     this.sounds = [];
     this.comparison = null;
@@ -213,7 +308,12 @@ export class Transport {
       source.buffer = buffer;
       const gain = (this.volumes[bus] = ctx.createGain());
       gain.gain.value = 0;
-      source.connect(gain).connect(this.output);
+      source.connect(gain);
+      if (this.rendered.info.band && bus !== "hum") {
+        const panner = (this.panners[bus] = ctx.createStereoPanner());
+        panner.pan.value = (this.pans[bus] || 0) / 100;
+        gain.connect(panner).connect(this.output);
+      } else gain.connect(this.output);
       if (this.loop && !only) {
         source.loop = true;
         source.loopStart = a;

@@ -6,7 +6,13 @@ for (const el of all("[data-icon]")) {
   if (el.title && !el.textContent.trim())
     el.setAttribute("aria-label", el.title);
 }
-import { Transport, Preview, readFile, drawEnvelope } from "./hum-player.js";
+import {
+  Transport,
+  Preview,
+  ClipPlayer,
+  readFile,
+  drawEnvelope,
+} from "./hum-player.js";
 import {
   parse,
   request,
@@ -15,6 +21,7 @@ import {
   loadExample,
   arrangeExample,
 } from "./hum-api.js";
+import { BandRoom, BAND_VERSION } from "./band.js";
 import { SongEditor, SONG_VERSION } from "./hum-song.js";
 import { time, clamp, noteName as name } from "./music-display.js";
 import { Ribbon } from "./hum-roll.js";
@@ -104,8 +111,7 @@ let loadToken = 0,
 let lock = false;
 let wasPlaying = false;
 let prepared = null,
-  sampleTitle = "",
-  samplePlayer = null;
+  sampleTitle = "";
 const titleField = bindTitle($("title"), "나의 허밍", reflectTitle, (title) => {
   if (score && title !== score.title)
     change(() => (score.title = title), false);
@@ -234,6 +240,27 @@ const ribbon = new Ribbon(
 const mic = new Microphone((raw) => {
   receive(raw, "나의 허밍");
 }, fail);
+
+const band = new BandRoom({
+  mic,
+  describeError,
+  detectionSettings,
+  current: () => (score ? { score, input: source } : null),
+  edit: (part, input) => {
+    if (!leave()) return false;
+    display(copy(part), input, true, false);
+    message("음표를 고친 뒤 합주에서 ‘현재 가락 적용’을 누르세요.");
+    return true;
+  },
+});
+function openBand(load = false) {
+  player.pause();
+  pendingPlay = false;
+  band.show(load);
+}
+$("band").onclick = $("bandStart").onclick = () => {
+  if (!lock) openBand();
+};
 
 const song = new SongEditor({
   mic,
@@ -454,7 +481,12 @@ async function read(file, ask = true) {
   setBusy("파일을 열고 있어요");
   try {
     if (file.name.toLowerCase().endsWith(".json")) {
-      const data = await readProject(file);
+      const data = await readProject(file, BAND_VERSION);
+      if (data?.version === BAND_VERSION) {
+        openBand(true);
+        await band.load(data);
+        return;
+      }
       if (data?.version === SONG_VERSION) {
         openSong();
         await song.load(data);
@@ -514,20 +546,9 @@ function interval() {
   );
   return [start, start + count];
 }
-function stopClip() {
-  if (samplePlayer) {
-    samplePlayer.onended = null;
-    try {
-      samplePlayer.stop();
-    } catch {}
-    samplePlayer.disconnect();
-    samplePlayer = null;
-  }
-  $("checkClip").textContent = "구간 듣기";
-  icon($("checkClip"), "play");
-}
+const clipPlayer = new ClipPlayer(player, $("checkClip"), "구간 듣기");
 function previewTrim() {
-  stopClip();
+  clipPlayer.stop();
   if (!prepared) return;
   const [a, b] = interval();
   drawEnvelope(
@@ -549,28 +570,14 @@ $("trim").oninput = () => {
 };
 $("from").onchange = $("duration").onchange = previewTrim;
 $("clip").onclose = () => {
-  stopClip();
+  clipPlayer.stop();
   prepared = null;
   const canvas = $("trimGraph");
   canvas.width = canvas.width;
 };
 $("checkClip").onclick = () => {
-  if (samplePlayer) {
-    stopClip();
-    return;
-  }
   const [a, b] = interval();
-  player.open();
-  const ctx = player.ctx;
-  const buf = ctx.createBuffer(1, b - a, Sori.rate);
-  buf.copyToChannel(prepared.subarray(a, b), 0);
-  samplePlayer = ctx.createBufferSource();
-  samplePlayer.buffer = buf;
-  samplePlayer.connect(player.output);
-  samplePlayer.onended = stopClip;
-  samplePlayer.start();
-  $("checkClip").textContent = "듣기 정지";
-  icon($("checkClip"), "stop");
+  clipPlayer.toggle(prepared.subarray(a, b));
 };
 $("import").onclick = () => {
   const [a, b] = interval();
@@ -997,14 +1004,14 @@ $("toStudio").onclick = () => {
   }
 };
 window.addEventListener("beforeunload", (e) => {
-  if (dirty() || song.dirty || mic.recording || unheard) {
+  if (dirty() || song.dirty || band.dirty || mic.recording || unheard) {
     e.preventDefault();
     e.returnValue = "";
   }
 });
 window.addEventListener("pagehide", () => {
   player.pause();
-  stopClip();
+  clipPlayer.stop();
 });
 window.addEventListener("keydown", (e) => {
   if (e.isComposing || lock || document.querySelector("dialog[open]")) return;

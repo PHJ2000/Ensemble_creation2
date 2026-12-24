@@ -12,6 +12,7 @@ from flask import Blueprint, Response, request
 from process_audio import AudioError, read_audio, write_audio
 from studio.score import ScoreError, flag, integer, obj, text
 
+from . import band_api
 from .catalog import INDEX, RANGES
 from .example import TUNES, example
 from .export import FORMATS, archive, audio, midi, preview, project, stream_tracks
@@ -174,3 +175,6 @@ def monitor():
         monitor_bank(choice(body().get("instrument"), RANGES, "악기")),
         mimetype="application/octet-stream",
     )
+
+
+band_api.bind(api, bounded, body)
