@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run the source tree in a separate desktop instance, using installed packages.
+set -eu
+app=$(dirname "$(readlink -f "$0")")
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}/sorieum
+export SORIEUM_PYTHON=${SORIEUM_PYTHON:-"$data/app/.venv/bin/python"}
+export SORIEUM_ASSETS=${SORIEUM_ASSETS:-"$data/assets"}
+export SORIEUM_PREVIEW=1
+if [ ! -x "$SORIEUM_PYTHON" ]; then
+    echo '설치된 소리이음 인식 환경이 없어요. README.md의 실행 ZIP을 사용하세요.' >&2
+    exit 1
+fi
+case "${1:-}" in
+    ""|--record|--studio)
+        exec /usr/bin/python3 -I -B "$app/ubuntu.py" "$@" ;;
+    --browser) shift ;;
+esac
+exec "$SORIEUM_PYTHON" -E -s -B "$app/launcher.py" "$@"

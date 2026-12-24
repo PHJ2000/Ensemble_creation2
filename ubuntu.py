@@ -22,7 +22,13 @@ from gi.repository import Gio, GLib, Gtk
 from gi.repository import WebKit2 as Web
 
 ROOT = Path(__file__).resolve().parent
-ID = "io.github.PHJ2000.Sorieum"
+ICON = "io.github.PHJ2000.Sorieum"
+PREVIEW = os.environ.get("SORIEUM_PREVIEW") == "1"
+ID = ICON + (".Beta" if PREVIEW else "")
+
+
+def window_title(title):
+    return (title or "소리이음") + (" · 합주 베타" if PREVIEW else "")
 
 
 def message(parent, text, detail, question=False):
@@ -129,9 +135,9 @@ class Desktop(Gtk.Application):
         return view
 
     def setup(self, view):
-        window = Gtk.ApplicationWindow(application=self, title="소리이음")
+        window = Gtk.ApplicationWindow(application=self, title=window_title(None))
         window.set_default_size(1340, 860)
-        window.set_icon_name(ID)
+        window.set_icon_name(ICON)
         window.add(view)
         self.windows[window] = view
         # WebKit's download action is asynchronous. Let the editor wait
@@ -153,7 +159,7 @@ class Desktop(Gtk.Application):
         view.connect("permission-request", self.permission)
         view.connect(
             "notify::title",
-            lambda widget, _: window.set_title(widget.get_title() or "소리이음"),
+            lambda widget, _: window.set_title(window_title(widget.get_title())),
         )
         view.connect(
             "web-process-terminated",
@@ -308,5 +314,5 @@ class Desktop(Gtk.Application):
 
 if __name__ == "__main__":
     GLib.set_prgname(ID)
-    GLib.set_application_name("소리이음")
+    GLib.set_application_name(window_title(None))
     sys.exit(Desktop().run(sys.argv))
