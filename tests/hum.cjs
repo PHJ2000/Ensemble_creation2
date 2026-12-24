@@ -2550,12 +2550,32 @@ test("workspace: a distribution can include the local studio example, without se
     if (r.method() === "POST")
       posts.push([r.url().split("/").pop(), Object.keys(r.postDataJSON())]);
   });
+  // Force the first local media URL to fail. The retry must neither
+  // request another render nor replace the WAV that will be downloaded.
+  await p.evaluate(() => {
+    const create = URL.createObjectURL.bind(URL);
+    window.attempts = 0;
+    URL.createObjectURL = (blob) => {
+      if (blob.type === "audio/wav" && !window.attempts++)
+        return create(new Blob(["invalid"], { type: blob.type }));
+      return create(blob);
+    };
+  });
   await p.click("#concertExample");
   await p.waitForSelector("#concertReady:visible");
   const player = p.locator("#concertPlayer");
   await p.waitForFunction(
     () => document.querySelector("#concertPlayer").duration > 0,
   );
+  assert.equal(await p.evaluate(() => window.attempts), 2);
+  await player.evaluate((a) => a.pause());
+  await player.press("Space");
+  await p.waitForFunction(() => {
+    const a = document.querySelector("#concertPlayer");
+    return !a.paused && a.currentTime > 0.1;
+  });
+  await player.press("Space");
+  assert.ok(await player.evaluate((a) => a.paused));
   assert.match(await p.textContent("#concertParts"), /현악/);
   const url = await player.getAttribute("src");
   assert.match(url, /^blob:/);

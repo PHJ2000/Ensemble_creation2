@@ -29,13 +29,26 @@ export class Concert {
       this.adjust();
     };
     $("concertSave").onclick = () => this.save();
-    this.player.onerror = () => {
-      if (this.dialog.open && this.blob)
-        this.status(
-          "지금은 미리 들을 수 없어요. 협연 WAV를 저장해 확인해 주세요.",
-          true,
-        );
+    // Some native players toggle on keydown, others on keyup or neither.
+    // Handle one press here before either reaches the built-in controls.
+    const space = (event) => {
+      if (
+        event.code !== "Space" ||
+        event.altKey ||
+        event.metaKey ||
+        event.ctrlKey
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type === "keyup") return;
+      if (event.repeat || !this.blob) return;
+      if (this.next) this.next.resume = !this.next.resume;
+      else if (this.player.paused) this.play();
+      else this.player.pause();
     };
+    this.player.addEventListener("keydown", space, true);
+    this.player.addEventListener("keyup", space, true);
   }
 
   status(message = "", bad = false) {
@@ -132,20 +145,50 @@ export class Concert {
     this.label();
     this.status();
     const blob = mixConcert(this.tracks, +$("concertLevel").value);
+    this.load(blob, { resume, position });
+  }
+
+  play() {
+    const audio = this.player;
+    const url = this.url;
+    audio.play().catch((error) => {
+      if (this.url === url && !audio.error && error.name !== "AbortError")
+        this.status("재생 버튼을 눌러 협연을 들어 보세요.");
+    });
+  }
+
+  load(blob, next, retry = true) {
     this.unload();
+    const audio = this.player;
     this.blob = blob;
-    this.next = { resume, position };
-    audio.src = this.url = URL.createObjectURL(blob);
+    this.next = next;
+    const url = (this.url = URL.createObjectURL(blob));
     audio.onloadedmetadata = () => {
-      if (this.blob !== blob) return;
+      if (this.url !== url) return;
       this.next = null;
-      if (position > 0) audio.currentTime = Math.min(position, audio.duration);
-      if (resume)
-        audio.play().catch(() => {
-          if (this.blob === blob)
-            this.status("재생 버튼을 눌러 협연을 들어 보세요.");
-        });
+      if (next.position > 0)
+        audio.currentTime = Math.min(next.position, audio.duration);
+      if (next.resume) this.play();
     };
+    audio.onerror = () => {
+      if (this.url !== url || !this.dialog.open) return;
+      // WebKit sometimes fails to read a local media URL on the first
+      // attempt. Reopen the same bytes once, without mixing or posting again.
+      if (retry) {
+        const state = this.next || {
+          position: audio.currentTime,
+          resume: !audio.paused,
+        };
+        this.load(blob, state, false);
+        return;
+      }
+      this.next = null;
+      this.status(
+        "지금은 미리 들을 수 없어요. 협연 WAV를 저장해 확인해 주세요.",
+        true,
+      );
+    };
+    audio.src = url;
   }
 
   async save() {
@@ -169,10 +212,12 @@ export class Concert {
     this.blob = null;
     this.next = null;
     this.player.onloadedmetadata = null;
+    this.player.onerror = null;
+    if (!this.url) return;
     this.player.pause();
     this.player.removeAttribute("src");
     this.player.load();
-    if (this.url) URL.revokeObjectURL(this.url);
+    URL.revokeObjectURL(this.url);
     this.url = null;
   }
 
