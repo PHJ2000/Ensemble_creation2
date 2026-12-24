@@ -3,6 +3,8 @@ import { request } from "./hum-api.js";
 import { studioArchive, groups } from "./studio-archive.js";
 import { prepareConcert, mixConcert } from "./concert-mix.js";
 
+const playPrompt = "재생 버튼을 눌러 협연을 들어 보세요.";
+
 // A finish-and-export dialog, separate from the editable 12-track mix.
 // Only the current band (without the hummed audio) goes to the local server.
 export class Concert {
@@ -49,6 +51,9 @@ export class Concert {
     };
     this.player.addEventListener("keydown", space, true);
     this.player.addEventListener("keyup", space, true);
+    this.player.onplaying = () => {
+      if ($("concertStatus").textContent === playPrompt) this.status();
+    };
   }
 
   status(message = "", bad = false) {
@@ -153,7 +158,7 @@ export class Concert {
     const url = this.url;
     audio.play().catch((error) => {
       if (this.url === url && !audio.error && error.name !== "AbortError")
-        this.status("재생 버튼을 눌러 협연을 들어 보세요.");
+        this.status(playPrompt);
     });
   }
 
@@ -213,11 +218,12 @@ export class Concert {
     this.next = null;
     this.player.onloadedmetadata = null;
     this.player.onerror = null;
-    if (!this.url) return;
+    // Clear the native player's state even on first open. WebKitGTK
+    // needs this reset during the click, before async decoding starts.
     this.player.pause();
     this.player.removeAttribute("src");
     this.player.load();
-    URL.revokeObjectURL(this.url);
+    if (this.url) URL.revokeObjectURL(this.url);
     this.url = null;
   }
 
