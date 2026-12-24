@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 from studio.patches import RANGES as REGISTERS
 from studio.score import ScoreError, choice
 
@@ -45,7 +47,7 @@ def excerpts(lead, count):
             )
         )
     cuts.append(len(lead))
-    return (lead[i:j] for i, j in zip(cuts, cuts[1:]))
+    return (lead[i:j] for i, j in pairwise(cuts))
 
 
 def assign(keys, keep, sources):

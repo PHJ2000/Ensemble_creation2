@@ -15,6 +15,7 @@ import numpy as np
 import soundfile as sf
 
 from app import app
+from gugak.alignment import align_percussion, follow
 from gugak.band import MAX_LAYERS, Band, Layer, bus, options
 from gugak.band_export import export, midi, project
 from gugak.band_play import Tracks, foreground_gain, position, preview_keys
@@ -23,6 +24,8 @@ from gugak.lineup import excerpts
 from gugak.listen import transcribe
 from gugak.parts import Plan, recommend
 from gugak.play import TAIL
+from gugak.pulse import measured
+from gugak.sampler import attack_advance, voice
 from gugak.score import Score
 from gugak.service import SLOTS
 from process_audio import RATE, write_audio
@@ -607,3 +610,206 @@ class BandAPI(unittest.TestCase):
         self.assertEqual(self.post("check", data).status_code, 200)
         self.assertTrue(SLOTS.acquire(blocking=False))
         SLOTS.release()
+
+
+class Ensemble(unittest.TestCase):
+    def test_existing_mixes_remain_manual_even_if_the_gain_looks_automatic(self):
+        old = independent().data()
+        del old["blend"]
+        for p in old["layers"]:
+            p.pop("auto_mix")
+            p.update(gain=55, pan=0)
+        band = Band.parse(old)
+        self.assertFalse(band.blend)
+        self.assertEqual(replace(band, blend=True).balanced().layers, band.layers)
+        for value in (0, 1, None, "true"):
+            with self.assertRaises(ScoreError):
+                Band.parse({**old, "blend": value})
+            with self.assertRaises(ScoreError):
+                Band.parse({**old, "layers": [{**old["layers"][0], "auto_mix": value}]})
+
+    def test_one_hum_detects_a_slow_steady_pulse_and_respects_explicit_choices(self):
+        melody = replace(take(), rhythm="none")
+        band = Band.from_score(melody, blend=True)
+        band = replace(
+            band,
+            layers=(
+                *band.layers,
+                *(
+                    Layer(k, "empty", auto_mix=True)
+                    for k in ("haegeum", "daegeum", "geomungo", "janggu")
+                ),
+            ),
+        )
+        auto = recommend(band, {"fill": [1, 2, 3, 4], "rhythm": "auto"})
+        self.assertTrue(measured(melody))
+        self.assertEqual(auto.lead.rhythm, "gutgeori")
+        self.assertEqual(auto.lead.notes, melody.notes)
+        self.assertEqual(
+            [p.role for p in auto.layers], ["lead", "held", "reply", "base", "beat"]
+        )
+        self.assertEqual(len({p.pan for p in auto.layers}), 5)
+        self.assertEqual(auto, Band.parse(auto.data()).balanced())
+        self.assertEqual(
+            [p.gain for p in replace(auto, blend=False).balanced().layers],
+            [96, 55, 55, 55, 55],
+        )
+        for explicit in ("free", "none", "semachi"):
+            self.assertEqual(
+                recommend(band, {"rhythm": explicit}).lead.rhythm, explicit
+            )
+        other = replace(melody, bpm=97)
+        self.assertFalse(measured(other))
+        self.assertEqual(
+            recommend(Band.from_score(other, blend=True), {}).lead.rhythm, "free"
+        )
+        self.assertFalse(measured(replace(melody, notes=melody.notes[:3])))
+
+    def test_follow_removes_global_drift_without_flattening_or_overwriting_the_take(
+        self,
+    ):
+        heard = transcribe(example("wind"))
+        notes = heard.notes
+        for factor in (0.9, 1, 1.06, 1.14):
+            raw = [
+                replace(
+                    n,
+                    start=round(n.start * factor) + 171,
+                    duration=round(n.duration * factor),
+                )
+                for n in notes
+            ]
+            clock = follow(raw, notes, 35000)
+            self.assertEqual(len(clock.target), len(notes))
+            self.assertLess(
+                max(
+                    abs(clock.at(r.start) - n.start)
+                    for r, n in zip(raw, notes, strict=True)
+                ),
+                8,
+            )
+            self.assertTrue(all(a < b for a, b in zip(clock.target, clock.target[1:])))
+            self.assertEqual(
+                clock.at(raw[-1].start + 500) - clock.at(raw[-1].start), 500
+            )
+        layer = Layer("haegeum", "take", take(), sync="follow", offset=70)
+        band = Band("연습", (Band.from_score(take()).layers[0], layer), blend=True)
+        before = band.data()
+        plan = Plan.make(band)
+        self.assertEqual(
+            plan.describe()["alignment"]["t1"]["matches"], len(take().notes)
+        )
+        self.assertEqual(
+            [e.start for e in plan.parts[1]], [n.start + 70 for n in take().timed()]
+        )
+        self.assertEqual(plan.band.data(), before)
+
+    def test_new_lead_rechecks_the_automatic_pulse_but_leaves_manual_projects_alone(
+        self,
+    ):
+        original = Band.from_score(take(), blend=True)
+        auto = recommend(original, {"rhythm": "auto"})
+        manual = recommend(original, {"rhythm": "semachi"})
+        with app.test_client() as client:
+            for band, target in ((auto, "free"), (manual, "semachi")):
+                edited = band.data()
+                edited["layers"][0]["score"]["bpm"] = 97
+                new = client.post(
+                    "/api/hum/band/check",
+                    json={"band": edited, "balance": True},
+                    headers=HEAD,
+                )
+                self.assertEqual(new.status_code, 200)
+                changed = Band.parse(new.json["band"])
+                self.assertEqual(changed.lead.rhythm, target)
+                self.assertEqual(changed.lead.notes, band.lead.notes)
+                self.assertEqual(changed.layers[1:], band.layers[1:])
+            self.assertFalse(manual.auto_rhythm)
+            self.assertTrue(auto.auto_rhythm)
+
+    def test_short_or_unrelated_entrances_and_missing_leads_keep_the_original_clock(
+        self,
+    ):
+        notes = take().timed()
+        for other in (
+            [],
+            notes[:3],
+            [replace(n, start=n.start + 500) for n in notes],
+            take("spring").timed(),
+        ):
+            clock = follow(other, notes, 35000)
+            self.assertEqual(clock.summary(), {"matches": 0, "maxShift": 0})
+            self.assertEqual(clock.at(790), 790)
+        pending = Band(
+            "대기",
+            (
+                Layer("gayageum", "empty"),
+                Layer("haegeum", "take", take(), sync="follow"),
+            ),
+            blend=True,
+        )
+        plan = Plan.make(Band.parse(pending.data()))
+        self.assertEqual(plan.alignment["t1"]["matches"], 0)
+        self.assertEqual([n.start for n in plan.parts[1]], [n.start for n in notes])
+        self.assertTrue(np.any(Tracks.render(plan).mix()))
+
+    def test_percussion_adjusts_the_existing_attacks_and_keeps_the_grace_stroke(self):
+        raw = arrange()
+        fixed = replace(raw, blend=True)
+        a, b = Plan.make(raw), Plan.make(fixed)
+        self.assertEqual(a.parts[0], b.parts[0])
+        for part, other in zip(a.parts, b.parts, strict=True):
+            self.assertEqual(
+                [replace(x, start=y.start) for x, y in zip(part, other, strict=True)],
+                other,
+            )
+            self.assertEqual(sorted(e.start for e in other), [e.start for e in other])
+        grace = next(x for x in a.events() if x.style.startswith("gideok"))
+        y, pre = voice(grace)
+        compensation = attack_advance(grace, y, pre, 350)
+        self.assertGreater(compensation, 0.1 * SR)
+        self.assertLessEqual(compensation, 0.165 * SR)
+        self.assertLessEqual(attack_advance(grace, y, pre, 45), 0.03 * SR)
+        self.assertEqual(attack_advance(replace(grace, start=0), y, pre, 350), 0)
+        events = [grace]
+        self.assertEqual(align_percussion(events, None, [grace.start + 190]), events)
+
+    def test_same_render_in_isolation_and_only_affected_buffers_expire(self):
+        original = recommend(Band.from_score(take(), blend=True), {})
+        plan = Plan.make(original)
+        full = Tracks.render(plan)
+        for i, name in enumerate(full.audio):
+            single = Tracks.render(plan, [i])
+            np.testing.assert_array_equal(full.audio[name], single.audio[name])
+        self.assertTrue(np.isfinite(full.mix()).all())
+        self.assertLess(float(np.max(np.abs(full.mix()))), 1)
+        dry = Plan.make(replace(original, blend=False))
+        self.assertTrue(
+            all(
+                x != y
+                for x, y in zip(preview_keys(plan), preview_keys(dry), strict=True)
+            )
+        )
+        faders = replace(
+            original, layers=tuple(replace(p, gain=25, pan=12) for p in original.layers)
+        )
+        self.assertEqual(preview_keys(plan), preview_keys(Plan.make(faders)))
+        other = Plan.make(
+            replace(
+                original,
+                layers=(
+                    *original.layers[:1],
+                    Layer("haegeum", "take", take("spring")),
+                    *original.layers[2:],
+                ),
+            )
+        )
+        changed = [
+            i
+            for i, (a, b) in enumerate(
+                zip(preview_keys(plan), preview_keys(other), strict=True)
+            )
+            if a != b
+        ]
+        self.assertEqual(changed, [1])
+        self.assertEqual(Tracks.render(plan, []).audio, {})

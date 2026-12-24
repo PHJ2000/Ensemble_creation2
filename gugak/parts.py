@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from statistics import median
 
 from studio.patches import DRUMS as KIT
@@ -10,10 +10,12 @@ from studio.patches import RANGES as REGISTERS
 from studio.samples import CREDIT, SOURCE
 from studio.score import ScoreError, choice, flag
 
+from .alignment import align_percussion, follow
 from .arrange import arrange, hit
 from .band import MAX_LAYERS, MAX_SPAN, PERCUSSION, Band, Layer, bus, options
 from .catalog import INDEX, PLUCKED, RANGES, credit
 from .lineup import SOURCES, assign, excerpts
+from .pulse import Pulse, measured
 from .score import DRUMS, RHYTHMS
 
 ATTACKS = {"janggu": "deong", "jing": "jing", "kkwaenggwari": "gaeng", "jwago": "go"}
@@ -91,6 +93,7 @@ class Plan:
     band: Band
     parts: list
     duration: int
+    alignment: dict = field(default_factory=dict)
 
     @classmethod
     def make(cls, band):
@@ -98,9 +101,13 @@ class Plan:
         band = band.partition()
         shares = {}
         parts = []
+        alignment = {}
+        starts = [e.start for e in source["mirror"]]
+        beat_clock = None
         duration = band.lead.duration if band.lead else 0
         for index, layer in enumerate(band.layers):
             score = layer.score or band.lead
+            clock = None
             if not band.enabled(layer):
                 parts.append([])
                 continue
@@ -114,7 +121,10 @@ class Plan:
                     for e in arrange(replace(score, ensemble="solo"))
                     if e.bus == "lead"
                 ]
-                if layer.sync == "raw":
+                if layer.sync == "follow":
+                    clock = follow(events, source["mirror"], MAX_SPAN)
+                    alignment[bus(index)] = clock.summary()
+                if layer.sync == "raw" or (clock and not clock.source):
                     duration = max(duration, score.duration + layer.offset)
             elif layer.role == "share":
                 position, count = layer.section
@@ -125,11 +135,17 @@ class Plan:
                 )
             elif layer.role == "beat":
                 events = source[SOURCES.get(layer.patch, layer.patch)]
+                if band.blend and RHYTHMS[score.rhythm]:
+                    if not score.follow and beat_clock is None:
+                        beat_clock = Pulse(score, True)
+                    events = align_percussion(events, beat_clock, starts)
             else:
                 events = source[layer.role]
             if events:
                 events = layer.align(
-                    revoice(events, layer.patch, score, layer.role), band.lead or score
+                    revoice(events, layer.patch, score, layer.role),
+                    band.lead or score,
+                    clock,
                 )
             part = [replace(e, bus=bus(index)) for e in events]
             if part:
@@ -145,7 +161,7 @@ class Plan:
             raise ScoreError(
                 "시작 위치를 조정해서 합주가 35초 안에 들어오도록 해 주세요."
             )
-        return cls(band, parts, duration)
+        return cls(band, parts, duration, alignment)
 
     def events(self, selected=None):
         return [
@@ -158,6 +174,7 @@ class Plan:
     def describe(self):
         return {
             "duration": self.duration,
+            "alignment": self.alignment,
             "credit": attribution(self.events(), True),
             "tracks": [
                 [[e.start, e.duration, e.pitch, e.velocity] for e in part]
@@ -192,7 +209,27 @@ def rank_instruments(score):
             for n in score.notes
         )
 
-    return sorted(first, key=cost) + sorted(rest, key=cost), sustained
+    return sorted(first, key=cost) + sorted(rest, key=cost)
+
+
+def automatic_rhythm(score):
+    """Select an existing pulse setting using the timing of this take."""
+    if not measured(score):
+        return "free"
+    density = len(score.notes) * 1000 / score.duration
+    return "jajinmori" if density > 4.5 else "gutgeori"
+
+
+def follow_lead(band):
+    """Replacement and promotion keep the desks but can change the pulse."""
+    if not (band.auto_rhythm and band.accompany and band.lead):
+        return band
+    first, *others = band.layers
+    rhythm = automatic_rhythm(band.lead)
+    if rhythm == band.lead.rhythm:
+        return band
+    first = replace(first, score=replace(band.lead, rhythm=rhythm))
+    return replace(band, layers=(first, *others))
 
 
 def recommend(band, raw):
@@ -200,34 +237,28 @@ def recommend(band, raw):
     if not band.lead:
         raise ScoreError("1번 트랙에 주선율을 먼저 넣어 주세요.")
     band = replace(band, accompany=True)
-    blend = choice(raw.get("palette", "korean"), ("korean", "mixed"), "편성")
-    mixed = blend == "mixed"
+    palette = choice(raw.get("palette", "korean"), ("korean", "mixed"), "편성")
+    mixed = palette == "mixed"
     if mixed and not options()["orchestra"]:
         raise ScoreError("관현악 음원을 설치하거나 국악 편성을 선택하세요.")
     main, *others = band.layers
     score = band.lead
-    ranked, sustained = rank_instruments(score)
     key = (
-        ranked[0]
+        rank_instruments(score)[0]
         if flag(raw.get("chooseLead", False)) and not main.locked
         else main.patch
     )
-    rhythm = choice(raw.get("rhythm", "auto"), ("auto", *RHYTHMS), "장단")
-    if rhythm == "auto":
-        rhythm = score.rhythm if "rhythm" not in raw else "none"
-        if rhythm == "none":
-            rate = len(score.notes) * 1000 / score.duration
-            rhythm = (
-                "free"
-                if sustained and rate < 1.9
-                else "jajinmori"
-                if rate > 4.5
-                else "gutgeori"
-            )
+    default = "auto" if band.auto_rhythm else score.rhythm
+    if "fill" not in raw and default == "none":
+        default = "auto"
+    rhythm = choice(raw.get("rhythm", default), ("auto", *RHYTHMS), "장단")
+    band = replace(band, auto_rhythm=rhythm == "auto")
+    if band.auto_rhythm:
+        rhythm = automatic_rhythm(score)
     score = replace(
         score, instrument=key if key in RANGES else score.instrument, rhythm=rhythm
     )
-    if "fill" in raw and "rhythm" not in raw:
+    if "fill" in raw and "rhythm" not in raw and not band.auto_rhythm:
         # Adding an instrument must not silently change an existing lead,
         # including a deliberately unmetered one.
         score = main.score
@@ -257,14 +288,18 @@ def recommend(band, raw):
         by_patch = {part.patch: part for part in parts}
         for i in indices:
             picked = by_patch[layers[i].patch]
-            layers[i] = replace(picked, gain=layers[i].gain, pan=layers[i].pan)
-        return replace(band, layers=tuple(layers))
+            vacant = layers[i]
+            layers[i] = replace(
+                picked, gain=vacant.gain, pan=vacant.pan, auto_mix=vacant.auto_mix
+            )
+        return replace(band, layers=tuple(layers)).balanced()
     layers.extend(p for p in others if p.score or p.locked)
     roles = {(p.role, p.patch if p.role == "beat" else "") for p in layers}
     sources = source_events(score)
     if "lineup" in raw:
         chosen = assign(raw["lineup"], layers, sources)
-        return replace(band, layers=(*layers, *chosen))
+        layers.extend(replace(p, auto_mix=band.blend) for p in chosen)
+        return replace(band, layers=tuple(layers)).balanced()
     plucked = key in PLUCKED or key in {"harp", "piano"}
     reply = (
         ("flute" if plucked else "harp")
@@ -289,5 +324,5 @@ def recommend(band, raw):
             or not sources[patch if role == "beat" else role]
         ):
             continue
-        layers.append(Layer(patch, role, gain=gain, pan=pan))
-    return replace(band, layers=tuple(layers))
+        layers.append(Layer(patch, role, gain=gain, pan=pan, auto_mix=band.blend))
+    return replace(band, layers=tuple(layers)).balanced()

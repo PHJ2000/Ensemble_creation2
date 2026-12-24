@@ -598,3 +598,88 @@ body:has(#bandDialog[open] #bandLesson:not([hidden]))
 #bandLesson:not([hidden]) ~ #bandBoard .bandLegend {
   border-radius: 12px 12px 0 0;
 }
+
+#bandConcert {
+  white-space: nowrap;
+  color: var(--pine);
+  min-height: 35px;
+  padding-inline: 11px;
+  font-size: 0.86rem;
+}
+#concert {
+  width: min(490px, 94vw);
+}
+#concert .concertFiles {
+  margin: 18px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#concert button {
+  min-height: 40px;
+}
+#concertStatus:not(:empty) {
+  padding: 9px 12px;
+  background: #f6f4e9;
+  color: #3a554e;
+  font-size: 0.92rem;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+#concertStatus.warning {
+  color: #922e1b;
+  background: #fdf1ea;
+}
+#concertReady {
+  padding: 16px;
+  background: #edf5f0;
+  border-radius: 12px;
+}
+#concertReady strong {
+  color: #124f43;
+  font-size: 0.93rem;
+}
+#concertReady label {
+  display: block;
+  margin-top: 10px;
+}
+#concertLevelValue {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}
+#concertPlayer,
+#concertLevel {
+  display: block;
+  width: 100%;
+  margin: 10px 0;
+}
+#concertLevel {
+  min-height: 26px;
+}
+#concert details {
+  margin-top: 17px;
+  font-size: 0.9rem;
+}
+#concert summary {
+  color: var(--pine);
+  cursor: pointer;
+}
+#concert details p {
+  margin: 10px 0 0;
+  font-size: 0.86rem;
+}
+@media (max-width: 480px) {
+  #concert {
+    padding: 17px;
+  }
+  #concert .concertFiles button,
+  #concertReady .actions button {
+    width: 100%;
+  }
+  #concert .actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #concert .dialogTitle h2 {
+    font-size: 1.08rem;
+  }
+}

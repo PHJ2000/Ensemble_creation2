@@ -13,7 +13,7 @@ from studio.dsp import protect, put, room, seat
 from studio.score import SR, ScoreError
 
 from .arrange import Event, arrange
-from .sampler import voice
+from .sampler import attack_advance, voice
 from .score import DEFAULT_MIX, Score
 
 PAN = {"lead": 0, "reply": 0.27, "base": -0.28, "drums": -0.14, "metal": 0.24}
@@ -21,12 +21,16 @@ BALANCE = {"lead": 1.05, "reply": 0.62, "base": 0.67, "drums": 0.65, "metal": 0.
 TAIL = 1650
 
 
-def stem(events, bus, n, space, *, center=False):
+def stem(events, bus, n, space, *, center=False, align=False):
     y = np.zeros(n, np.float32)
+    previous = -1000
     for e in events:
         if e.bus != bus:
             continue
         sound, pre = voice(e)
+        if align:
+            pre = attack_advance(e, sound, pre, e.start - previous)
+            previous = e.start
         put(y, sound, round(e.start * 0.001 * SR) - pre)
     # Tame the close microphone's most prominent bow / reed resonance.
     if center or bus in ("lead", "reply"):

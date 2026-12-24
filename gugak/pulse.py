@@ -8,6 +8,25 @@ from bisect import bisect_right
 import numpy as np
 
 
+def measured(score):
+    """Does the take support the existing compound-time preset?
+
+    A slowly sung phrase can still have a very steady pulse. Check both
+    alignment over the whole take and neighbouring intervals. The local
+    pulse fitter alone can overfit sparse or irregular entrances.
+    """
+    if len(score.notes) < 6:
+        return False
+    times = np.array([note.start for note in score.notes])
+    if times[-1] - times[0] < 3 * score.pulse:
+        return False
+    beats = (times - score.anchor) * 3 / score.pulse
+    phase = abs(np.exp(beats * (2j * np.pi)).mean())
+    gaps = np.diff(beats)
+    intervals = np.mean(np.abs(gaps - np.rint(gaps)) <= 0.22)
+    return bool(phase >= 0.5 and intervals >= 0.6)
+
+
 def deviations(notes, anchor, pulse, duration):
     """Fit a smooth local pulse to attacks, leaving the initial beat fixed.
 

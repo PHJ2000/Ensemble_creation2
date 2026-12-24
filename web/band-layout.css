@@ -679,11 +679,9 @@
   #bandEnd {
     font-size: 0.78rem;
   }
-  #bandReference {
-    border: 0;
-    padding: 0;
-    width: 55%;
-    font-size: 0.78rem;
+  #bandReference button {
+    padding-inline: 8px;
+    min-height: 32px;
   }
   #bandProgress {
     font-size: 0.78rem;
@@ -1016,5 +1014,25 @@
     top: 44px;
     right: 0;
     bottom: auto;
+  }
+}
+
+@media (max-width: 860px) {
+  #bandBlend {
+    font-size: 0.81rem;
+    gap: 4px;
+    padding-inline: 7px;
+  }
+  #bandReference button {
+    font-size: 0.79rem;
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 720px) {
+  #bandSeek {
+    flex-basis: 60px;
+  }
+  #bandBlend {
+    min-height: 34px;
   }
 }

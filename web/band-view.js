@@ -106,6 +106,28 @@ function chart(canvas, events, length, i, drum) {
   ctx.globalAlpha = 1;
 }
 
+export function syncHint(state, i) {
+  const result = state.meta.alignment?.[keyOf(i)];
+  if (!result || !hasMelody(state.band)) return "";
+  if (!result.matches) return "공통 박자가 부족해 녹음한 시간을 유지했어요.";
+  if (!result.maxShift) return "이미 주선율과 박자가 맞아요.";
+  return (
+    "주선율과 겹치는 " +
+    result.matches +
+    "곳을 최대 " +
+    result.maxShift +
+    "ms 맞췄어요."
+  );
+}
+
+export function reflectBalance(band) {
+  press($("bandBlend"), !!band.blend);
+  $("bandBlendState").textContent = band.blend ? "켜짐" : "꺼짐";
+  $("bandBalance").hidden = !band.layers.some(
+    (p) => !p.auto_mix && p.role !== "empty" && !p.locked && p.gain > 0,
+  );
+}
+
 export function drawHeader(room) {
   const { band, meta } = room.state;
   const active = hasInput(band),
@@ -115,6 +137,8 @@ export function drawHeader(room) {
   room.dialog.classList.toggle("dense", dense);
   $("bandWelcome").hidden = active;
   $("bandSave").hidden = false;
+  reflectBalance(band);
+  $("bandBlend").hidden = room.lesson.active;
   document.querySelector(".bandPlay").hidden = !active;
   document.querySelector(".bandDelivery").hidden = !active;
   document.querySelector(".bandFoot").hidden = !active;
@@ -129,6 +153,7 @@ export function drawHeader(room) {
     : "여러 파일 넣기";
   $("bandMixReset").hidden = !active;
   $("bandGuideToggle").hidden = !active || band.layers.length < 2;
+  $("bandConcert").hidden = !lead || room.lesson.active;
   const count = band.layers.length;
   const all = meta.tracks.filter((t) => t.length).length;
   const recordings = band.layers.filter((p) => p.score).length;
@@ -175,6 +200,12 @@ export function updateMode(room) {
   const { band } = room.state;
   const lead = hasMelody(band);
   const linked = band.layers.filter((p) => !p.score && p.role !== "empty");
+  $("bandHeading").textContent = room.auto
+    ? "허밍 하나로 합주해 보세요"
+    : "악기마다 다른 허밍을 담아 보세요";
+  $("bandIntro").textContent = room.auto
+    ? "1번에 허밍을 녹음하거나 파일을 놓으세요. 다른 악기들이 함께 연주해요."
+    : "한 줄이 악기 하나예요. 원하는 줄에서 녹음하거나 허밍 파일을 놓으세요.";
   press($("bandAuto"), room.auto);
   press($("bandSeparate"), !room.auto);
   $("bandFill").hidden = !room.auto || !readyToFill(band).length;
@@ -531,7 +562,7 @@ export function inspector(room) {
     !room.auto && !p.score && filled
       ? "자동 반주를 누르면 이 역할로 다시 연주해요."
       : !filled || room.state.meta.tracks[i].length
-        ? roleTips[p.role]
+        ? [roleTips[p.role], syncHint(room.state, i)].filter(Boolean).join(" ")
         : "여기서는 쉬고 있어요. 역할이나 장단을 바꾸거나 다른 허밍을 넣으세요.";
   $("bandMain").disabled = !take || item.drum;
   $("bandRemove").disabled = !i;
@@ -557,15 +588,28 @@ export function panLabel(value) {
 
 export function paintTime(room, sec, playing) {
   const pos = room.player?.length || 0;
-  if (room.playing !== playing) {
+  const waiting = !playing && !!room.waitPlay;
+  if (
+    room.playing !== playing ||
+    room.waiting !== waiting ||
+    room.listening !== room.hear
+  ) {
     room.playing = playing;
+    room.listening = room.hear;
+    room.waiting = waiting;
     if (playing && !room.mic.dialog.open) room.lesson?.playing();
     const el = $("bandPlay");
-    el.title = playing ? "일시정지" : "재생";
-    const label = playing ? "일시정지" : "합주 재생";
+    const label = playing
+      ? "일시정지"
+      : waiting
+        ? "재생 취소"
+        : room.hear === "hum"
+          ? "허밍 재생"
+          : "합주 재생";
+    el.title = playing || waiting ? label : "재생";
     $("bandPlayLabel").textContent = label;
     el.setAttribute("aria-label", label);
-    icon(el, playing ? "pause" : "play");
+    icon(el, playing || waiting ? "pause" : "play");
   }
   $("bandClock").textContent = time(sec);
   $("bandSeek").value = Math.round(sec * 1000);

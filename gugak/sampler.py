@@ -153,6 +153,29 @@ def voice(event):
     )
 
 
+def attack_advance(event, samples, pre, gap):
+    """Compensate the recorded run-up without cutting off the grace stroke.
+
+    Use the same threshold on the actual playback slice, including a
+    plucked string's original speed. Never use the slow peak of a bow
+    or a breath to pull that note ahead of its neighbours.
+    """
+    if event.patch not in PLUCKED and event.patch not in DRUMS:
+        return pre
+    block = round(SR * 0.002)
+    blocks = min(len(samples) // block, 112)
+    if not blocks:
+        return pre
+    segment = samples[: blocks * block].reshape(blocks, block)
+    energy = np.einsum("ij,ij->i", segment, segment)
+    at = int(np.argmax(energy >= np.max(energy) * 0.13)) * block
+    # A gideok contains a quiet stroke before its full accent. Allow
+    # this longer preparation only when it fits before the beat.
+    limit = 165 if event.style.startswith("gideok") else 36
+    available = round(min(limit, event.start, gap * 0.62) * SR / 1000)
+    return min(available, max(pre, at - round(0.003 * SR)))
+
+
 def monitor_bank(patch):
     """A mono bank for the optional headphone preview, never microphone audio."""
     import json

@@ -64,6 +64,7 @@ export function addTakes(state, files) {
   const { score } = takes[0];
   let band = state?.band ?? {
     version: BAND_VERSION,
+    blend: true,
     space: score.space,
     title: score.title,
     layers: [{ ...addLayer(score.instrument, "lead", score), gain: 96 }],
@@ -79,17 +80,21 @@ export function addTakes(state, files) {
 
 export function withTake(band, index, score, edited = false) {
   const prev = band.layers[index];
+  const sync = index && band.blend ? "follow" : "raw";
   if (!prev)
     return {
       ...band,
-      layers: [...band.layers, addLayer(score.instrument, "take", score)],
+      layers: [
+        ...band.layers,
+        { ...addLayer(score.instrument, "take", score), auto_mix: true, sync },
+      ],
     };
   const next =
     index || !prev.score ? score : { ...score, rhythm: prev.score.rhythm };
   return update(band, index, {
     score: next,
     role: index ? "take" : "lead",
-    sync: edited ? prev.sync : "raw",
+    sync: edited ? prev.sync : sync,
     offset: edited ? prev.offset : 0,
   });
 }
@@ -105,7 +110,8 @@ export function promote(state, index) {
     ...next,
     role: "lead",
     gain: old.gain,
-    pan: 0,
+    pan: old.pan,
+    auto_mix: !!old.auto_mix,
     sync: "raw",
     offset: 0,
     score: { ...next.score, rhythm: old.score?.rhythm ?? next.score.rhythm },
@@ -115,6 +121,7 @@ export function promote(state, index) {
     role: old.score ? "take" : "empty",
     gain: next.gain,
     pan: next.pan,
+    auto_mix: !!next.auto_mix,
   };
   [inputs[0], inputs[index]] = [inputs[index], inputs[0]];
   return { band: { ...band, layers }, inputs };

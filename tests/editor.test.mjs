@@ -16,6 +16,7 @@ import {
 } from "../web/hum-edit.js";
 import { clamp, pitchName, noteName, time } from "../web/music-display.js";
 import { Preview } from "../web/hum-player.js";
+import { matchLead, studioArchive } from "../web/studio-archive.js";
 import { request } from "../web/hum-api.js";
 import { RenderJob } from "../web/studio-render.js";
 import { withLevel, defaultMix } from "../web/studio-mixer.js";
@@ -610,4 +611,91 @@ test("file assignment is atomic and never aliases the original, the raw inputs o
     assigned({ ...plan, destinations: [0, 0, 3] }, takes, {}),
   );
   assert.equal(plan.inputs.filter(Boolean).length, 1);
+});
+
+test("automatic alignment is per-take, reversible and off for a take recorded with a guide", () => {
+  const first = putTake(newSession(), 0, exampleInput("lead"));
+  const next = putTake(first, 2, exampleInput("overdub"));
+  assert.equal(next.band.blend, true);
+  assert.equal(next.band.layers[2].sync, "follow");
+  assert.equal(next.band.layers[2].auto_mix, true);
+  const user = {
+    ...next,
+    band: update(next.band, 2, {
+      sync: "first",
+      offset: 125,
+      auto_mix: false,
+      gain: 42,
+    }),
+  };
+  const changed = putTake(user, 2, {
+    input: user.inputs[2],
+    score: exampleInput("edit").score,
+  });
+  assert.equal(changed.band.layers[2].sync, "first");
+  assert.equal(changed.band.layers[2].offset, 125);
+  const guide = putTake(changed, 2, {
+    ...exampleInput("guided"),
+    guided: true,
+  });
+  assert.equal(guide.band.layers[2].sync, "raw");
+  assert.equal(guide.band.layers[2].offset, 0);
+  assert.equal(guide.band.layers[2].gain, 42);
+  assert.equal(guide.band.layers[2].auto_mix, false);
+  assert.equal(
+    putTake(
+      { ...first, band: { ...first.band, blend: false } },
+      2,
+      exampleInput("legacy"),
+    ).band.layers[2].sync,
+    "raw",
+  );
+});
+
+test("a studio excerpt needs a matching melody, tempo and common time offset", () => {
+  // Use one repeated measurement so this checks only grid rounding.
+  const header = {
+    version: "sorieum-studio-1",
+    tempo: 100,
+    notes: [
+      { at: 1, pitch: 60 },
+      { at: 3, pitch: 60 },
+      { at: 5, pitch: 60 },
+    ],
+  };
+  const rows = [
+    [170, 100, 72],
+    [461, 100, 72],
+    [780, 100, 72],
+  ];
+  assert.equal(matchLead(header, rows, 100), 882);
+  assert.throws(() => matchLead(header, rows.slice(1), 100), /주선율/);
+  assert.throws(() => matchLead(header, rows, 104), /박자/);
+  for (const bad of [
+    [170, 100, 71],
+    [564, 100, 72],
+    [1100, 100, 72],
+  ])
+    assert.throws(
+      () => matchLead(header, [bad, ...rows.slice(1)], 100),
+      /주선율/,
+    );
+  assert.throws(
+    () => matchLead({ ...header, version: "other" }, rows, 100),
+    /ZIP/,
+  );
+});
+
+test("studio input is bounded before decoding and honors cancellation", async () => {
+  const stop = new AbortController();
+  await assert.rejects(
+    studioArchive({ size: 129 * 1024 * 1024 }, {}, stop.signal),
+    /128 MiB/,
+  );
+  for (const blob of [new Blob(), new Blob([new Uint8Array(50)])])
+    await assert.rejects(studioArchive(blob, {}, stop.signal), /ZIP/);
+  stop.abort();
+  await assert.rejects(studioArchive(new Blob(), {}, stop.signal), {
+    name: "AbortError",
+  });
 });

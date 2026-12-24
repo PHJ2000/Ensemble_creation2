@@ -253,11 +253,33 @@ body:has(#bandDialog[open]) .mast {
 #bandReference {
   display: flex;
   align-items: center;
-  gap: 5px;
-  color: white;
-  border-left: 1px solid #ffffff40;
-  padding-left: 12px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #082e29;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+#bandReference button {
+  min-height: 30px;
+  padding: 0 9px;
+  color: #f7fbf3;
+  font-size: 0.84rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+#bandReference button:hover {
+  background: #28584b;
+}
+#bandReference button[aria-pressed="true"] {
+  background: #ffdbb6;
+  color: #43260c;
+  font-weight: 750;
+}
+#bandReference button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
 }
 .bandOptions {
   justify-content: space-between;
@@ -765,4 +787,31 @@ body:has(#bandDialog[open]) .mast {
 .populated .bandName select {
   font-size: 0.9rem;
   padding-inline: 1px;
+}
+
+#bandBlend {
+  font-size: 0.85rem;
+  gap: 7px;
+  color: white;
+  background: transparent;
+  border-color: #92b3ab;
+  padding: 0 10px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+#bandBlend[aria-pressed="true"] {
+  background: #dbf5e9;
+  border-color: #dbf5e9;
+  color: #073e34;
+}
+#bandBlend:not(:disabled):hover {
+  outline: 1px solid #fff;
+}
+#bandBlendState {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+#bandBalance {
+  margin-top: 7px;
+  min-height: 33px;
 }

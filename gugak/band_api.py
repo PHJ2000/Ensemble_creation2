@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import json
 import struct
+from pathlib import Path
 
-from flask import Response, request
+from flask import Response, request, send_file
 
 from process_audio import AudioError, read_audio
-from studio.score import ScoreError, integer, obj
+from studio.score import ScoreError, flag, integer, obj
 
 from . import band_export
 from .band import Band, options
 from .band_play import Tracks, preview
-from .parts import Plan, recommend
+from .parts import Plan, follow_lead, recommend
 from .score import Score
 
 
@@ -37,7 +38,19 @@ def incoming(kind, body):
 
 
 def bind(api, bounded, body):
-    api.add_url_rule("/band/info", "band_info", options, methods=["GET"])
+    # Optional distribution asset. The source checkout works without it.
+    # Never serve a path supplied by the browser or an imported archive.
+    example = Path(__file__).resolve().parent.parent / "examples/baramgil-studio.zip"
+
+    @api.get("/band/info")
+    def band_info():
+        return {**options(), "studioExample": example.is_file()}
+
+    @api.get("/band/studio-example")
+    def studio_example():
+        if not example.is_file():
+            return {"error": "이 설치본에는 스튜디오 반주 예시가 없어요."}, 404
+        return send_file(example, mimetype="application/zip")
 
     @api.post("/band/<kind>")
     @bounded
@@ -49,11 +62,15 @@ def bind(api, bounded, body):
             return {"error": "missing"}, 404
         raw, hum = incoming(kind, body)
         if kind == "recommend" and "score" in raw:
-            band = Band.from_score(Score.parse(raw["score"]))
+            band = Band.from_score(
+                Score.parse(raw["score"]), blend=flag(raw.get("blend", False))
+            )
         else:
             band = Band.parse(raw.get("band"))
         if kind == "recommend":
             band = recommend(band, raw)
+        elif kind == "check" and flag(raw.get("balance", False)):
+            band = follow_lead(band).balanced()
         plan = Plan.make(band)
         band = plan.band
         if kind in ("check", "recommend"):

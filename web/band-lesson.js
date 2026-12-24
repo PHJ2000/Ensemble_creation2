@@ -13,10 +13,10 @@ const steps = [
     action: "해금만 듣기",
   },
   {
-    title: "해금에 다른 허밍을 넣어 보세요",
-    hint: "2번의 ‘잔물결 넣기’를 누르세요. 내 허밍을 넣을 때는 같은 자리에서 녹음하거나 파일을 골라요.",
+    title: "해금에 첫 구절만 넣어 보세요",
+    hint: "2번에 ‘바람길’의 첫 구절을 따로 넣어요. 내 허밍도 같은 줄에 녹음하거나 파일로 넣을 수 있어요.",
     target: ".lessonSample",
-    action: "잔물결 넣기",
+    action: "첫 구절 넣기",
   },
   {
     title: "12트랙으로 늘려 보세요",
@@ -26,7 +26,7 @@ const steps = [
   },
   {
     title: "다 같이 들어 보세요",
-    hint: "주선율 1개와 해금 허밍 1개, 반주 10개가 함께 연주돼요. 각 줄에서 음량을 바꿀 수 있어요.",
+    hint: "처음엔 해금이 가야금과 함께 들려요. 6초쯤 지나면 해금이 쉬고 다른 악기가 이어받아요.",
     target: "#bandPlay",
     action: "합주 재생",
   },
@@ -36,6 +36,31 @@ const steps = [
     action: "내 합주로 돌아가기",
   },
 ];
+// Cut the actual first breath from the loaded example. The solo editor,
+// raw audition and project all refer to the very same source interval.
+export function firstPhrase(state) {
+  const score = state.band.layers[0].score;
+  const notes = score.notes;
+  const cut = notes.findIndex(
+    (n, i) => i && n.start - notes[i - 1].start - notes[i - 1].duration >= 200,
+  );
+  const duration = cut < 1 ? score.duration : notes[cut].start - 80;
+  const input = Sori.pack(
+    state.inputs[0].samples.slice(0, Math.round((Sori.rate * duration) / 1000)),
+  );
+  return {
+    input,
+    score: {
+      ...score,
+      duration,
+      notes: cut < 1 ? notes : notes.slice(0, cut),
+      instrument: "haegeum",
+      ensemble: "solo",
+      rhythm: "none",
+      title: score.title + " 첫 구절",
+    },
+  };
+}
 export class BandLesson {
   constructor(room) {
     this.room = room;
@@ -83,7 +108,7 @@ export class BandLesson {
     if (this.step === 4) return this.exit();
     if (this.step === 1) {
       r.run("해금 줄에 예시 허밍을 넣고 있어요", async (signal) => {
-        const take = await example(signal, "ripple");
+        const take = firstPhrase(r.state);
         const { band, inputs } = putTake(r.state, 1, take);
         await r.commit(band, inputs, 1, signal, [], true);
         this.advance(2);
@@ -115,11 +140,14 @@ export class BandLesson {
     const sample = $("bandTracks").querySelector(".lessonSample");
     if (this.step === 1 && !sample) {
       const target = $("bandTracks").children[1].querySelector(".takeActions");
-      const put = button("잔물결 넣기", () => this.act(), "lessonSample");
-      put.setAttribute("aria-label", "02 해금에 잔물결 넣기");
+      const put = button("첫 구절 넣기", () => this.act(), "lessonSample");
+      put.setAttribute("aria-label", "02 해금에 첫 구절 넣기");
       target.prepend(put);
     } else if (this.step !== 1) sample?.remove();
     box.hidden = !this.active;
+    $("bandBlend").hidden = this.active;
+    $("bandConcert").hidden =
+      this.active || !this.room.state?.band.layers[0]?.score;
     if (!this.active) return;
     const n = this.step;
     const { title, hint, action, target } = steps[n];

@@ -48,7 +48,12 @@ export const readyToFill = (band) =>
 export const rowId = (i) => String(i + 1).padStart(2, "0");
 
 export function blank(patch, i) {
-  return { ...addLayer(patch, "empty"), locked: false, gain: i ? 55 : 96 };
+  return {
+    ...addLayer(patch, "empty"),
+    locked: false,
+    auto_mix: true,
+    gain: i ? 55 : 96,
+  };
 }
 
 export function newSession(n = 5) {
@@ -56,6 +61,8 @@ export function newSession(n = 5) {
   return {
     band: {
       accompany: true,
+      blend: true,
+      auto_rhythm: true,
       title: "나의 합주",
       version: BAND_VERSION,
       layers,
@@ -101,6 +108,15 @@ export function putTake(state, index, take, info) {
       ? { ...take.score, instrument: patch }
       : take.score;
   const next = withTake(band, index, score, edited);
+  if (
+    !index &&
+    !band.layers[0].score &&
+    score.rhythm &&
+    score.rhythm !== "none"
+  )
+    next.auto_rhythm = false;
+  // A take played against the guide already includes intentional entrances.
+  if (take.guided && !edited) next.layers[index].sync = "raw";
   if (!band.accompany && !band.layers[index].score)
     Object.assign(next.layers[index], { mute: false, solo: false });
   if (!hasInput(band) && band.title === "나의 합주")
@@ -122,6 +138,7 @@ export function clearTake(state, index) {
       ...blank(layer.patch, index),
       gain: layer.gain,
       pan: layer.pan,
+      auto_mix: !!layer.auto_mix,
     }),
     inputs,
   };

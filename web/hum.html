@@ -465,15 +465,16 @@
       <fieldset id="bandControls">
         <section id="bandWelcome" aria-labelledby="bandHeading">
           <div>
-            <h1 id="bandHeading">악기마다 다른 허밍을 담아 보세요</h1>
-            <p>
-              한 줄이 악기 하나예요. 원하는 줄에서 녹음하거나 허밍 파일을
-              놓으세요.
+            <h1 id="bandHeading">허밍 하나로 합주해 보세요</h1>
+            <p id="bandIntro">
+              1번에 허밍을 녹음하거나 파일을 놓으세요. 다른 악기들이 함께
+              연주해요.
             </p>
             <div class="row introActions">
-              <button id="bandTwelve" class="green" data-icon="layers">
-                12트랙 예시 열기
+              <button id="bandFive" class="green" data-icon="play">
+                5트랙 자동 합주 듣기
               </button>
+              <button id="bandTwelve" data-icon="play">12트랙 예시 듣기</button>
               <button id="bandFile" data-icon="folder">여러 파일 넣기</button>
               <button id="bandBring" data-icon="wave" hidden>
                 독주 가락을 1번에 넣기
@@ -582,10 +583,37 @@
               title="전체 반복"
               aria-pressed="false"
             ></button>
-            <label id="bandReference" hidden
-              ><input id="bandOriginal" type="checkbox" /> 주선율 원음 함께
-              듣기</label
+            <button
+              id="bandBlend"
+              aria-pressed="true"
+              title="악기별 음량과 좌우 위치, 장단과 울림을 맞춰요. 직접 조절한 음량과 위치는 유지해요."
             >
+              합주 보정 <span id="bandBlendState" aria-hidden="true">켜짐</span>
+            </button>
+            <div
+              id="bandReference"
+              role="group"
+              aria-label="같은 구간 비교 듣기"
+              hidden
+            >
+              <button data-hear="music" aria-pressed="true" title="악기만 듣기">
+                합주
+              </button>
+              <button
+                data-hear="hum"
+                aria-pressed="false"
+                title="1번 트랙의 허밍 원음만 듣기"
+              >
+                허밍
+              </button>
+              <button
+                data-hear="blend"
+                aria-pressed="false"
+                title="허밍 원음과 합주 함께 듣기 · 미리 듣기에만 적용"
+              >
+                함께
+              </button>
+            </div>
             <span id="bandProgress" role="status"></span>
           </div>
 
@@ -636,6 +664,14 @@
                 <p id="bandModeInfo" role="status">
                   1번에 주선율을 넣으면 나머지 악기에 반주를 채워요.
                 </p>
+                <button
+                  id="bandConcert"
+                  data-icon="layers"
+                  title="같은 곡의 스튜디오 반주 녹음을 함께 듣고 WAV로 저장해요."
+                  hidden
+                >
+                  스튜디오 협연
+                </button>
                 <button id="bandFill" class="green" data-icon="wand" hidden>
                   빈 줄 반주 채우기
                 </button>
@@ -682,11 +718,18 @@
                     추천</label
                   >
                   <label
-                    title="연결한 반주만 주선율이 들릴 때 작아지고, 쉼표에서 원래 음량으로 돌아와요."
+                    title="주선율의 첫 소리에 맞춰 다른 악기가 작아져요. 합주 보정이 켜지면 개별 허밍에도 적용돼요."
                   >
-                    <input id="bandFocus" type="checkbox" /> 주선율에 맞춰 반주
-                    음량 조절
+                    <input id="bandFocus" type="checkbox" /> 주선율에 맞춰 다른
+                    악기 음량 조절
                   </label>
+                  <button
+                    id="bandBalance"
+                    hidden
+                    title="고정한 줄과 음량이 0인 줄은 유지해요. 실행 취소할 수 있어요."
+                  >
+                    추천 음량·좌우 적용
+                  </button>
                 </div>
                 <p id="bandSummary"></p>
               </div>
@@ -770,6 +813,7 @@
               <div id="bandTiming" class="bandPair">
                 <label
                   >시간 맞춤<select id="bandSync">
+                    <option value="follow">박자 자동 맞춤</option>
                     <option value="raw">녹음 그대로</option>
                     <option value="first">첫 음 정렬</option>
                     <option value="tempo">첫 음 + BPM</option>
@@ -854,6 +898,73 @@
       >
       <button id="credits" class="link">악기별 출처</button>
     </footer>
+    <dialog id="concert" aria-labelledby="concertTitle">
+      <div class="dialogTitle">
+        <h2 id="concertTitle">스튜디오 반주와 협연</h2>
+        <button
+          id="concertClose"
+          class="quiet square"
+          data-icon="close"
+          title="협연 닫기"
+        ></button>
+      </div>
+      <p>
+        지금 합주에 <strong>같은 곡의 기존 반주</strong>를 더해요. 스튜디오의
+        보컬과 주선율, 국악기 중복 녹음, 내 허밍 원음은 제외해요.
+      </p>
+      <div class="row concertFiles">
+        <input
+          type="file"
+          hidden
+          id="concertFile"
+          accept=".zip,application/zip"
+        />
+        <button class="green" id="concertExample" data-icon="play" hidden>
+          바람길 협연 듣기
+        </button>
+        <button id="concertPick" data-icon="folder">반주 ZIP 선택</button>
+      </div>
+      <div id="concertStatus" role="status"></div>
+      <div id="concertReady" hidden>
+        <strong id="concertParts"></strong>
+        <audio
+          id="concertPlayer"
+          aria-label="완성한 협연 미리 듣기"
+          controls
+          preload="auto"
+        ></audio>
+        <label for="concertLevel"
+          >반주 크기 <output id="concertLevelValue">100%</output></label
+        >
+        <input
+          id="concertLevel"
+          type="range"
+          min="0"
+          max="150"
+          step="5"
+          value="100"
+        />
+        <div class="row actions">
+          <button id="concertReset">기본 크기</button>
+          <button id="concertSave" class="green" data-icon="export">
+            협연 WAV 저장
+          </button>
+        </div>
+      </div>
+      <details>
+        <summary>어떤 ZIP을 쓸 수 있나요?</summary>
+        <p>
+          같은 허밍으로 작업해 둔 작곡 스튜디오의
+          <strong>전체 작업 ZIP</strong>을 고르세요. 압축을 풀 필요가 없어요.
+          박자와 가락을 확인한 뒤 현악·저음·목관 등 이미 녹음된 반주만 읽어요.
+        </p>
+        <p>
+          반주 길이 최대 40초, ZIP 최대 128 MiB예요. 선택한 ZIP은 브라우저
+          안에서만 열어요. 협연은 별도 WAV로 저장되고, 닫으면 불러온 반주는
+          사라져요.
+        </p>
+      </details>
+    </dialog>
     <dialog id="bandMapping" aria-labelledby="mapTitle">
       <div class="dialogTitle">
         <h2 id="mapTitle">허밍마다 악기 고르기</h2>
@@ -1262,9 +1373,10 @@
       <div id="instructions">
         <h3>악기별 합주</h3>
         <p>
-          처음이면 ‘마이크 없이 따라 하기’를 눌러 보세요. 연습을 끝내면 선택한
-          악기로 돌아와요. 12개 악기를 바로 들으려면 ‘12트랙 예시 열기’에서
-          합주를 재생하세요.
+          ‘5트랙 자동 합주 듣기’나 ‘12트랙 예시 듣기’를 누르면 ‘바람길’ 허밍
+          하나로 합주해요. 연주 중에 ‘합주’, ‘허밍’, ‘함께’를 바꿔 들어 보세요.
+          악기 한 줄만 바꾸는 방법은 ‘마이크 없이 따라 하기’에서 연습할 수
+          있어요.
         </p>
         <p>
           먼저 3·5·8·12트랙 중 하나를 고르거나 악기를 직접 골라 보세요. 1번이
@@ -1274,6 +1386,11 @@
           자동 반주에서는 1번에 허밍을 넣으면 빈 줄에만 반주가 붙어요. 개별
           허밍에서는 녹음하거나 파일을 넣은 줄만 연주해요. 이미 입력한 허밍은 두
           방식을 오가도 유지해요.
+        </p>
+        <p>
+          ‘합주 보정’은 악기가 함께 소리를 내는 시점과 세기, 울림을 맞춰요. 직접
+          움직인 음량과 좌우 위치는 유지해요. 엇박으로 부른 허밍을 그대로 두려면
+          그 줄의 ‘설정’에서 ‘녹음 그대로’를 고르세요.
         </p>
         <p>
           설정에서 한 악기의 원음과 연주를 따로 듣거나 타이밍을 맞출 수 있어요.

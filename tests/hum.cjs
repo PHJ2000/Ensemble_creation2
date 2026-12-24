@@ -1296,12 +1296,12 @@ test("band: one clock, twelve chosen tracks, solo, pan and undo without rerender
   await p.locator('#bandTracks [data-key="mute"]').nth(11).click();
   await p.locator("#bandTracks .bandId").nth(11).click();
   await p.locator("#bandPan").press("End");
-  await p.locator("#bandTracks .bandStrip input").last().press("Home");
+  const lastFader = p.locator("#bandTracks .bandStrip input").last();
+  const previousLevel = await lastFader.inputValue();
+  assert.ok(+previousLevel > 0);
+  await lastFader.press("Home");
   await p.click("#bandUndo");
-  assert.equal(
-    await p.locator("#bandTracks .bandStrip input").last().inputValue(),
-    "60",
-  );
+  assert.equal(await lastFader.inputValue(), previousLevel);
   await p.click("#bandRedo");
   assert.equal(
     await p.locator("#bandTracks .bandStrip input").last().inputValue(),
@@ -1876,9 +1876,12 @@ test("workspace: optional lesson uses the editor controls, preserves the chosen 
   await p.click(track(2) + ".listenOne");
   await stepShown(p, 2);
   assert.equal(await p.locator("#bandTracks .rowmic:enabled").count(), 0);
-  await p.getByRole("button", { name: "02 해금에 잔물결 넣기" }).click();
+  await p.getByRole("button", { name: "02 해금에 첫 구절 넣기" }).click();
   await stepShown(p, 3);
-  assert.match(await p.textContent(track(2) + ".bandBadge"), /개별 허밍잔물결/);
+  assert.match(
+    await p.textContent(track(2) + ".bandBadge"),
+    /개별 허밍바람길 첫 구절/,
+  );
   await p.click('[data-size="12"]');
   await stepShown(p, 4);
   await bandReady(p, 12, true);
@@ -1887,7 +1890,7 @@ test("workspace: optional lesson uses the editor controls, preserves the chosen 
     10,
   );
   assert.equal(await p.locator("#bandTracks .bandChart").count(), 12);
-  assert.match(await p.textContent(track(2) + ".bandBadge"), /잔물결/);
+  assert.match(await p.textContent(track(2) + ".bandBadge"), /바람길 첫 구절/);
   await p.click("#bandPlay");
   await stepShown(p, 5);
   await p.waitForFunction(
@@ -2072,9 +2075,20 @@ test("workspace: 12-track example, preserve all other tracks when swapping a fil
   const p = await tracksPage(t);
   await p.click('[data-size="3"]');
   await bandReady(p, 3);
-  await p.getByRole("button", { name: "12트랙 예시 열기" }).click();
+  await p.getByRole("button", { name: "12트랙 예시 듣기" }).click();
   await bandReady(p, 12, true);
+  await p.waitForFunction(
+    () => +document.getElementById("bandSeek").value > 60,
+  );
   const initial = JSON.parse(await bandDownload(p));
+  assert.ok(initial.blend);
+  assert.ok(initial.layers.some((p) => p.pan < 0));
+  assert.ok(initial.layers.some((p) => p.pan > 0));
+  assert.ok(new Set(initial.layers.slice(1).map((p) => p.gain)).size > 4);
+  assert.ok(
+    initial.layers.find((p) => p.patch === "janggu").gain >
+      initial.layers.find((p) => p.patch === "kkwaenggwari").gain,
+  );
   assert.equal(new Set(initial.layers.map((l) => l.patch)).size, 12);
   assert.equal(initial.layers.filter((l) => !!l.score).length, 1);
   assert.equal(await p.locator("#bandTracks .bandChart canvas").count(), 12);
@@ -2392,4 +2406,182 @@ test("workspace: returning from the solo tab keeps a saved blank lineup until ex
   await p.click("#bandUndo");
   await p.waitForSelector("#bandBring:visible");
   assert.equal(await p.locator("#bandTracks .bandChart").count(), 0);
+});
+
+test("workspace: a single raw hum and the five-track listen button use the same mix", async (t) => {
+  const p = await tracksPage(t);
+  const requests = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/band/play")) requests.push(r.postDataJSON());
+  });
+  await p.getByRole("button", { name: "5트랙 자동 합주 듣기" }).click();
+  await bandReady(p, 5, true);
+  await p.waitForFunction(
+    () => +document.getElementById("bandSeek").value > 90,
+  );
+  const start = +(await p.inputValue("#bandSeek"));
+  for (const mode of ["hum", "blend", "music"]) {
+    const button = p.locator('[data-hear="' + mode + '"]');
+    await button.click();
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    assert.equal(
+      await p.locator('#bandReference [aria-pressed="true"]').count(),
+      1,
+    );
+    assert.equal(await p.getAttribute("#bandPlay", "title"), "일시정지");
+    assert.ok(+(await p.inputValue("#bandSeek")) >= start);
+  }
+  assert.equal(requests.length, 1);
+  assert.equal(await p.textContent("#bandState"), "예시");
+  const demo = requests[0].band;
+  assert.equal(demo.layers[0].score.rhythm, "gutgeori");
+  assert.equal(demo.layers.filter((r) => r.score).length, 1);
+  assert.equal(demo.blend, true);
+  await p.click("#bandClear");
+  await bandReady(p, 5);
+  await placeFile(p, 1, {
+    ...(await bandInput(p, "wind")),
+    name: "바람길.wav",
+  });
+  await bandReady(p, 5, true);
+  assert.deepEqual(requests.at(-1).band, demo);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+});
+
+test("workspace: queued playback can be stopped and correction preserves edited faders and the playhead", async (t) => {
+  const p = await tracksPage(t);
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  await p.route(
+    "**/api/hum/band/play",
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await p.click("#bandFive");
+  await p.waitForSelector('#bandPlay[title="재생 취소"]');
+  try {
+    await p.click("#bandPlay");
+  } finally {
+    release();
+  }
+  await bandReady(p, 5, true);
+  assert.equal(await p.inputValue("#bandSeek"), "0");
+  assert.equal(await p.getAttribute("#bandPlay", "title"), "재생");
+  const row = p.locator(track(2) + ".bandStrip input");
+  const old = await row.inputValue();
+  await row.press("ArrowLeft");
+  const manual = await row.inputValue();
+  assert.notEqual(manual, old);
+  await p.locator("#bandSeek").press("End");
+  await p.locator("#bandSeek").press("ArrowLeft");
+  const at = await p.inputValue("#bandSeek");
+  await p.click("#bandBlend");
+  await p.waitForSelector('#bandBlend[aria-pressed="false"]');
+  await bandReady(p, 5, true);
+  assert.equal(await p.inputValue("#bandSeek"), at);
+  assert.equal(await row.inputValue(), manual);
+  assert.equal(await p.inputValue(track(3) + ".bandStrip input"), "55");
+  await p.click("#bandBlend");
+  await p.waitForSelector('#bandBlend[aria-pressed="true"]');
+  await bandReady(p, 5, true);
+  assert.equal(await row.inputValue(), manual);
+  const project = JSON.parse(await bandDownload(p));
+  assert.equal(project.layers[1].auto_mix, false);
+  assert.equal(project.layers[2].auto_mix, true);
+  assert.equal(project.layers[1].gain, +manual);
+  await p.click("#bandBalance");
+  await p.waitForFunction(
+    ([sel, was]) => document.querySelector(sel).value === was,
+    [track(2) + ".bandStrip input", old],
+  );
+  await bandReady(p, 5, true);
+  await p.click("#bandUndo");
+  await bandReady(p, 5, true);
+  assert.equal(await row.inputValue(), manual);
+});
+
+test("workspace: an invalid concert file never changes the original mix or leaks a recording", async (t) => {
+  const p = await tracksPage(t);
+  await p.click("#bandFive");
+  await bandReady(p, 5, true);
+  const posts = [];
+  p.on("request", (r) => {
+    if (r.method() === "POST") posts.push(r.url());
+  });
+  await p.click("#bandConcert");
+  assert.equal(await p.getAttribute("#bandPlay", "title"), "재생");
+  await bandFile(p, "#concertPick", {
+    name: "wrong.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.alloc(70),
+  });
+  await p.waitForSelector("#concertStatus.warning");
+  assert.match(await p.textContent("#concertStatus"), /ZIP/);
+  assert.ok(await p.isHidden("#concertReady"));
+  await p.keyboard.press("Escape");
+  await p.waitForSelector("#concert", { state: "hidden" });
+  assert.equal(await p.getAttribute("#concertPlayer", "src"), null);
+  assert.equal(await p.textContent("#bandState"), "예시");
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+  assert.deepEqual(posts, []);
+});
+
+test("workspace: a distribution can include the local studio example, without sending the archive back", async (t) => {
+  const p = await tracksPage(t);
+  const info = await (await p.request.get(root + "/api/hum/band/info")).json();
+  await p.click("#bandTwelve");
+  await bandReady(p, 12, true);
+  await p.click("#bandConcert");
+  assert.equal(await p.isVisible("#concertExample"), info.studioExample);
+  if (!info.studioExample) {
+    const missing = await p.request.get(root + "/api/hum/band/studio-example");
+    assert.equal(missing.status(), 404);
+    await p.click("#concertClose");
+    return;
+  }
+  p.setDefaultTimeout(50000);
+  const posts = [];
+  p.on("request", (r) => {
+    if (r.method() === "POST")
+      posts.push([r.url().split("/").pop(), Object.keys(r.postDataJSON())]);
+  });
+  await p.click("#concertExample");
+  await p.waitForSelector("#concertReady:visible");
+  const player = p.locator("#concertPlayer");
+  await p.waitForFunction(
+    () => document.querySelector("#concertPlayer").duration > 0,
+  );
+  assert.match(await p.textContent("#concertParts"), /현악/);
+  const url = await player.getAttribute("src");
+  assert.match(url, /^blob:/);
+  await bandFile(p, "#concertPick", {
+    name: "wrong.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.alloc(112),
+  });
+  await p.waitForSelector("#concertStatus.warning");
+  assert.equal(await player.getAttribute("src"), url);
+  assert.ok(await p.isEnabled("#concertSave"));
+  await p.locator("#concertLevel").press("ArrowLeft");
+  await p.waitForFunction(
+    (prev) => document.querySelector("#concertPlayer").src !== prev,
+    url,
+  );
+  const saving = p.waitForEvent("download");
+  await p.click("#concertSave");
+  const data = await readFile(await (await saving).path());
+  assert.equal(data.toString("ascii", 0, 4), "RIFF");
+  assert.equal(data.readUInt32LE(4) + 8, data.length);
+  assert.equal(data.readUInt16LE(34), 24);
+  for (const credit of ["국립국악원", "Versilian Studios"])
+    assert.ok(data.includes(Buffer.from(credit)));
+  assert.deepEqual(posts, [["wav", ["band"]]]);
+  await p.click("#concertClose");
+  assert.equal(await player.getAttribute("src"), null);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
 });

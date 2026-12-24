@@ -101,7 +101,7 @@ def analyse():
     score = Score(heard.duration, heard.notes, heard.bpm, title=title)
     response = {"score": score.data(), "clipped": heard.clipped}
     if flag(raw.get("suggest", False)):
-        response["suggestions"] = rank_instruments(score)[0]
+        response["suggestions"] = rank_instruments(score)
     return response
 
 

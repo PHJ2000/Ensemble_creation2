@@ -10,6 +10,7 @@ from studio.patches import RANGES as REGISTERS
 from studio.render import Renderer
 from studio.score import ScoreError, choice, flag, integer, obj, text
 
+from .balance import seat_level
 from .catalog import INDEX
 from .score import DRUMS, Score
 
@@ -34,7 +35,7 @@ ROLES = {
     "share": "구간 분담",
     "beat": "장단",
 }
-SYNC = ("raw", "first", "tempo", "fit")
+SYNC = ("raw", "first", "tempo", "fit", "follow")
 
 
 def bus(index):
@@ -74,6 +75,9 @@ class Layer:
     sync: str = "raw"
     # Original zero-based section and partition count for a shared phrase.
     section: tuple[int, int] | None = None
+    # Opt in per row. Unmarked sessions, including old saved projects,
+    # always retain the user's stored gain and stereo position.
+    auto_mix: bool = False
 
     @classmethod
     def parse(cls, row, index):
@@ -122,6 +126,7 @@ class Layer:
             offset,
             sync,
             section,
+            flag(raw.get("auto_mix", False)),
         )
 
     @property
@@ -131,12 +136,12 @@ class Layer:
     def audible(self, solo):
         return not self.mute and self.gain > 0 and (not solo or self.solo)
 
-    def align(self, events, main):
+    def align(self, events, main, alignment=None):
         """Leave stored takes untouched, even after repeated tempo changes."""
         own = self.score
         factor = 1
         shift = self.offset
-        if self.sync != "raw" and own is not None:
+        if self.sync not in ("raw", "follow") and own is not None:
             local, reference = own.timed(), main.timed()
             first, last = local[0], local[-1]
             target, tail = reference[0], reference[-1]
@@ -153,8 +158,12 @@ class Layer:
             shift += target.start - first.start * factor
         result = []
         for e in events:
-            at = round(e.start * factor + shift)
-            end = round(e.end * factor + shift)
+            if alignment:
+                at = round(alignment.at(e.start)) + shift
+                end = round(alignment.at(e.end)) + shift
+            else:
+                at = round(e.start * factor + shift)
+                end = round(e.end * factor + shift)
             # Trim the portion crossing the left boundary. Drum attacks
             # starting before the project are already over, so skip those.
             if at < 0 and (self.patch in PERCUSSION or end <= 0):
@@ -181,6 +190,16 @@ class Band:
     foreground: bool = True
     version: str = VERSION
     accompany: bool = True
+    blend: bool = False
+    # Explicitly preserve manual time choices, including "none". Older
+    # projects only stored the result, so never infer intent from it.
+    auto_rhythm: bool = False
+
+    def balanced(self):
+        return replace(
+            self,
+            layers=tuple(seat_level(p, self.blend) for p in self.layers),
+        )
 
     @property
     def lead(self):
@@ -238,7 +257,8 @@ class Band:
             raise ScoreError(f"합주 트랙은 1~{MAX_LAYERS}개까지 사용할 수 있어요.")
         layers = tuple(Layer.parse(row, i) for i, row in enumerate(rows))
         if not layers[0].score and any(
-            p.role not in ("empty", "take") or p.sync != "raw" for p in layers
+            p.role not in ("empty", "take") or p.sync not in ("raw", "follow")
+            for p in layers
         ):
             raise ScoreError(
                 "주선율을 먼저 넣어야 반주와 시간 맞춤을 사용할 수 있어요."
@@ -249,10 +269,16 @@ class Band:
             integer(raw.get("space", 24), 0, 100, "울림"),
             flag(raw.get("foreground", True)),
             accompany=flag(raw.get("accompany", True)),
+            blend=flag(raw.get("blend", False)),
+            auto_rhythm=flag(raw.get("auto_rhythm", False)),
         )
 
     @classmethod
-    def from_score(cls, score):
+    def from_score(cls, score, *, blend=False):
         return cls(
-            score.title, (Layer(score.instrument, "lead", score, gain=96),), score.space
+            score.title,
+            (Layer(score.instrument, "lead", score, gain=96, auto_mix=blend),),
+            score.space,
+            blend=blend,
+            auto_rhythm=blend and score.rhythm == "none",
         )

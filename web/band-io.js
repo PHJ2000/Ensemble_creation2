@@ -22,10 +22,10 @@ export async function listen(input, title, detection, signal) {
   return { ...answer, input };
 }
 
-export async function example(signal, key = "wind") {
+export async function example(signal, key = "wind", preset = true) {
   const input = await loadExample(key, signal);
   const take = await listen(input, tunes[key][0], { detail: 50 }, signal);
-  arrangeExample(take.score, key);
+  if (preset) arrangeExample(take.score, key);
   return take;
 }
 

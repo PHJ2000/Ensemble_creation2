@@ -24,11 +24,11 @@ from gi.repository import WebKit2 as Web
 ROOT = Path(__file__).resolve().parent
 ICON = "io.github.PHJ2000.Sorieum"
 PREVIEW = os.environ.get("SORIEUM_PREVIEW") == "1"
-ID = ICON + (".TrackRoom" if PREVIEW else "")
+ID = ICON + (".Ensemble" if PREVIEW else "")
 
 
 def window_title(title):
-    return (title or "소리이음") + (" · 악기별 허밍 베타" if PREVIEW else "")
+    return (title or "소리이음") + (" · 합주 베타" if PREVIEW else "")
 
 
 def message(parent, text, detail, question=False):

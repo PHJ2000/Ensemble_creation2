@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -17,6 +18,7 @@ from studio.samples import Sampler
 from studio.score import SR, ScoreError
 
 from .band import MAX_LAYERS, bus
+from .blend import Cohesion
 from .catalog import INDEX
 from .parts import Plan
 from .play import TAIL, activity_level, finish_stem, reference, stem
@@ -40,11 +42,11 @@ def orchestra(part, frames, space):
     return finish_stem(out, out.mean(axis=1), space)
 
 
-def render_part(part, frames, space):
+def render_part(part, frames, space, *, align=False):
     if not part:
         return np.zeros((frames, 2), np.float32)
     if part[0].patch in INDEX:
-        data = stem(part, part[0].bus, frames, space, center=True)
+        data = stem(part, part[0].bus, frames, space, center=True, align=align)
     else:
         data = orchestra(part, frames, space)
     peak = float(np.abs(data).max())
@@ -108,14 +110,20 @@ def preview_keys(plan):
     server keeps no project cache. A reordered layer can reuse the same PCM.
     """
     lead = tuple((e.start, e.end, e.velocity) for e in plan.parts[0])
+    blend = plan.band.blend
+    pitches = tuple(e.pitch for e in plan.parts[0])
     keys = []
     for layer, part in zip(plan.band.layers, plan.parts, strict=True):
         depth = DEPTH.get(layer.role, 0) if plan.band.foreground else 0
+        # Level rides follow the lead, never neighbouring overdubs. A
+        # separate melodic take can also depend on close pitch overlaps.
+        follow = blend and part and plan.band.foreground and layer.role != "lead"
         key = (
             frame_count(plan),
             plan.band.space,
-            depth,
-            lead if depth else None,
+            layer.role if blend else depth,
+            lead if follow or (depth and not blend) else None,
+            pitches if follow and layer.role == "take" else None,
             tuple(replace(e, bus="") for e in part),
         )
         keys.append(hashlib.sha256(repr(key).encode()).hexdigest())
@@ -151,18 +159,31 @@ class Tracks:
     def render(cls, plan, selected=None):
         frames = frame_count(plan)
         activity = None
-        audio = {}
-        for i, part in enumerate(plan.parts):
-            if selected is not None and i not in selected:
-                continue
-            data = render_part(part, frames, plan.band.space)
+        cohesion = Cohesion(plan, frames) if plan.band.blend else None
+        indices = [
+            i for i in range(len(plan.parts)) if selected is None or i in selected
+        ]
+
+        def render(i):
+            nonlocal activity
+            part = plan.parts[i]
+            data = render_part(part, frames, plan.band.space, align=plan.band.blend)
             depth = DEPTH.get(plan.band.layers[i].role)
-            if depth and plan.band.foreground and part:
+            if cohesion and part:
+                cohesion.process(i, data)
+            elif depth and plan.band.foreground and part:
                 if activity is None:
                     activity = foreground_gain(plan.parts[0], frames)
                 data *= (1 - depth * activity)[:, None]
-            audio[bus(i)] = data
-        return cls(plan, audio)
+            return bus(i), data
+
+        # Convolution and filtering release the GIL. Process at most two
+        # desks concurrently per local render slot. Keep insertion order
+        # stable and use a single thread for the legacy shared gain curve.
+        if cohesion and len(indices) > 1:
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                return cls(plan, dict(workers.map(render, indices)))
+        return cls(plan, dict(map(render, indices)))
 
     def layer(self, i):
         layer = self.plan.band.layers[i]
