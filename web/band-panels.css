@@ -27,8 +27,7 @@
 }
 .bandArrange label,
 #bandProtection,
-#bandGuideLabel,
-#bandIncludeRow {
+#bandGuideLabel {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -163,11 +162,37 @@
   gap: 15px;
   margin-top: 16px;
 }
+.pickBar {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin-bottom: 13px;
+  flex-wrap: wrap;
+}
+#bandPicker #pickLead {
+  padding: 0 0 0 12px;
+  display: flex;
+  background: #e4f0e9;
+  color: var(--forest);
+  font-weight: 650;
+  gap: 9px;
+  min-width: 0;
+  white-space: nowrap;
+  border-color: #b7cfc5;
+}
+#bandFirst {
+  min-height: 39px;
+  border-radius: 0 6px 6px 0;
+  border: none;
+  width: auto;
+  font-size: 0.85rem;
+}
 #bandSearch {
   display: block;
+  flex: 1 0 170px;
   width: 100%;
   padding: 9px 12px;
-  margin: 0 0 13px;
+  margin: 0;
   border: 1px solid #b7cfc5;
   border-radius: 8px;
   font-size: 0.93rem;
@@ -176,6 +201,20 @@
   padding: 20px 0;
   text-align: center;
   color: var(--sub);
+}
+#bandPicker[open],
+#bandMapping[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pickerBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-inline: -6px;
+  padding: 6px;
 }
 #bandPicker {
   width: min(865px, 95vw);
@@ -190,13 +229,7 @@
   color: var(--sub);
 }
 #bandPicker .dialogTitle {
-  position: sticky;
-  top: -24px;
-  padding: 12px 0;
-  margin-top: -10px;
-  margin-bottom: 5px;
-  background: #fbfcf9;
-  z-index: 1;
+  margin: 0 0 10px;
   justify-content: space-between;
 }
 #bandPicker fieldset {
@@ -229,15 +262,25 @@
   background: var(--foam);
   border-color: #367366;
 }
+#bandPicker .unavailable summary {
+  font-size: 0.87rem;
+  font-weight: 550;
+  color: var(--sub);
+  padding-block: 12px;
+  border-top: 1px solid var(--rule, #dce5df);
+}
+#bandPicker label:has(:focus-visible) {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
 #bandPicker label:has(:disabled) {
   opacity: 0.55;
 }
 #bandPicker .bandLine {
-  position: sticky;
-  bottom: -23px;
-  padding-block: 10px;
   flex-wrap: wrap;
-  background: #fbfcf9;
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 12px;
   font-size: 0.88rem;
 }
 .bandArrange select {
@@ -268,6 +311,11 @@
   gap: 3px;
   border-radius: 7px;
 }
+#bandPicked button.first {
+  color: white;
+  background: var(--forest);
+  border-color: var(--forest);
+}
 #bandPicked button:first-child {
   color: #963922;
   background: transparent;
@@ -285,9 +333,12 @@
   grid-column: 1/-1;
   margin-top: 8px;
   display: grid;
-  grid-template-columns: minmax(270px, 1.15fr) 1fr minmax(259px, 1fr);
-  gap: 8px 22px;
-  align-items: center;
+  grid-template-columns: minmax(255px, 1.08fr) minmax(238px, 1fr) minmax(
+      242px,
+      1fr
+    );
+  gap: 10px clamp(12px, 1.7vw, 28px);
+  align-items: start;
   min-width: 0;
   padding: 14px 18px;
   background: white;
@@ -306,9 +357,48 @@
   margin-right: auto;
 }
 #bandDetail .bandTake {
-  grid-row: 2/6;
-  grid-column: 1;
   align-self: stretch;
+}
+#bandDetail :is(.bandManage, .bandAdjust) {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.partHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  gap: 6px;
+}
+.partHeading h4 {
+  font-size: 0.93rem;
+  margin: 0;
+  color: var(--ink);
+}
+.partHeading #bandProtection {
+  margin: 0;
+  gap: 4px;
+  font-size: 0.82rem;
+}
+#bandDetail .bandLine {
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--rule);
+}
+#bandDetail #bandSelected::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: var(--desk);
+  margin: 0 8px 2px 1px;
+  border-radius: 50%;
+}
+#bandDetail .bandPair button:only-child,
+#bandDetail .bandPair button:has(+ button:is([hidden], #bandRelink[disabled])),
+#bandDetail .bandPair [hidden] + button,
+#bandDetail .resetSource #bandErase[disabled] + button {
+  grid-column: 1/-1;
 }
 #bandDetail .bandPair button {
   min-width: 0;
@@ -318,16 +408,23 @@
 #bandDetail .bandPair label {
   min-width: 0;
 }
-#bandDetail #bandReturn {
-  order: 3;
+#bandRemove,
+#bandErase {
+  color: #943b22;
 }
-#bandRemove {
-  color: #983718;
+#bandDetail #bandRemove {
+  font-size: 0.81rem;
+  min-height: 30px;
 }
-#bandDetail.noTake .bandMore {
-  grid-column: 3;
+#bandDetail #bandRemove:hover:not(:disabled),
+#bandDetail #bandErase:hover:not(:disabled) {
+  background: #fff0e8;
 }
-#bandDetail.noTake :is(.resetSource, .bandPair:last-child:not(.bandTake *)) {
+#bandDetail .bandManage button[disabled]:not(#bandDuplicate),
+#bandDetail
+  .bandPair:has(> button):not(
+    :has(> button:not([hidden], [disabled]), > #bandDuplicate)
+  ) {
   display: none;
 }
 #recordTarget {
@@ -431,11 +528,9 @@ body:has(#bandMapping[open]) #bandBusy {
   font-size: 0.89rem;
 }
 .mapFoot {
-  position: sticky;
-  bottom: -20px;
   background: #fff;
   margin-top: 8px;
-  padding-block: 10px 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
@@ -471,7 +566,6 @@ body:has(#bandMapping[open]) #bandBusy {
   }
   .mapFoot {
     justify-content: flex-end;
-    bottom: -14px;
   }
 }
 

@@ -27,12 +27,22 @@
         </nav>
         <div class="row headerActions">
           <span class="private">내 기기에서만 처리</span>
-          <span id="bandState"></span>
-          <button id="bandLoad" class="quiet" data-icon="folder">
-            합주 열기
+          <span id="bandState" role="status"></span>
+          <button
+            id="bandLoad"
+            class="quiet"
+            data-icon="folder"
+            title="저장한 합주나 허밍 파일 열기 (Ctrl+O)"
+          >
+            작업 열기
           </button>
-          <button id="bandSave" class="green" data-icon="save" hidden>
-            합주 저장
+          <button
+            id="bandSave"
+            data-icon="save"
+            title="편성과 음표를 .band.json으로 저장 · 허밍 원음 제외 (Ctrl+S)"
+            hidden
+          >
+            작업 저장
           </button>
           <button id="song" class="songLink" data-icon="layers">곡 잇기</button>
           <button id="open" class="quiet" data-icon="folder">열기</button>
@@ -465,21 +475,53 @@
       <fieldset id="bandControls">
         <section id="bandWelcome" aria-labelledby="bandHeading">
           <div>
-            <h1 id="bandHeading">허밍 하나로 합주해 보세요</h1>
-            <p id="bandIntro">
-              1번에 허밍을 녹음하거나 파일을 놓으세요. 다른 악기들이 함께
-              연주해요.
-            </p>
+            <h1 id="bandHeading">허밍 한 소절로 만드는 합주</h1>
+            <p id="bandIntro">30초 안에 짧은 가락을 불러 보세요.</p>
             <div class="row introActions">
-              <button id="bandFive" class="green" data-icon="play">
-                5트랙 자동 합주 듣기
+              <button
+                id="bandStartMic"
+                class="green"
+                data-icon="mic"
+                aria-describedby="bandIntro"
+                disabled
+              >
+                허밍 녹음
               </button>
-              <button id="bandTwelve" data-icon="play">12트랙 예시 듣기</button>
-              <button id="bandFile" data-icon="folder">여러 파일 넣기</button>
+              <button
+                id="bandStartFile"
+                data-icon="folder"
+                aria-describedby="bandIntro"
+                disabled
+              >
+                허밍 파일 열기
+              </button>
+              <span class="takeLimit">최대 30초</span>
               <button id="bandBring" data-icon="wave" hidden>
                 독주 가락을 1번에 넣기
               </button>
-              <button id="bandLearn" class="link" data-icon="play">
+            </div>
+            <div
+              class="row introExamples"
+              role="group"
+              aria-label="예시와 사용법"
+            >
+              <button
+                id="bandFive"
+                class="link"
+                data-icon="play"
+                aria-label="5트랙 자동 합주 듣기"
+              >
+                5트랙 자동 합주
+              </button>
+              <button
+                id="bandTwelve"
+                class="link"
+                data-icon="play"
+                aria-label="12트랙 예시 듣기"
+              >
+                12트랙 예시
+              </button>
+              <button id="bandLearn" class="link" data-icon="help">
                 마이크 없이 따라 하기
               </button>
             </div>
@@ -513,18 +555,20 @@
         <div id="bandBoard" hidden>
           <div class="bandBar">
             <input id="bandTitle" aria-label="합주 제목" maxlength="64" />
-            <button
-              id="bandUndo"
-              class="quiet square"
-              data-icon="undo"
-              title="실행 취소"
-            ></button>
-            <button
-              id="bandRedo"
-              class="quiet square"
-              data-icon="redo"
-              title="다시 실행"
-            ></button>
+            <div id="bandHistory" role="group" aria-label="편집 기록">
+              <button
+                id="bandUndo"
+                class="quiet square"
+                data-icon="undo"
+                title="실행 취소"
+              ></button>
+              <button
+                id="bandRedo"
+                class="quiet square"
+                data-icon="redo"
+                title="다시 실행"
+              ></button>
+            </div>
             <button
               id="bandClear"
               class="quiet"
@@ -533,21 +577,59 @@
             >
               새 합주
             </button>
-            <button id="bandUse" hidden>악기만 가져오기</button>
+            <button
+              id="bandUse"
+              title="예시의 연주를 비우고 같은 악기로 내 허밍 시작하기"
+              hidden
+            >
+              악기만 가져오기
+            </button>
             <div class="row bandDelivery">
-              <select id="bandFormat" aria-label="합주 내보내기 형식">
-                <option value="pack">악기별 WAV + MIDI 묶음</option>
-                <option value="wav">합주 WAV</option>
-                <option value="mid">다중 트랙 MIDI</option>
-                <option value="flac">합주 FLAC</option>
-                <option value="mp3">합주 MP3</option>
-                <option value="stem">선택한 트랙 WAV</option>
-                <option value="part">선택한 트랙 MIDI</option>
-                <option value="private" id="bandPrivate">
-                  원음 포함 개인용 합주
-                </option>
+              <label
+                id="bandIncludeRow"
+                title="내보낼 합주 오디오에 1번 허밍 원음을 포함해요. 비교 듣기 설정과는 별개예요."
+                hidden
+              >
+                <input id="bandInclude" type="checkbox" /> 1번 허밍 포함
+              </label>
+              <select
+                id="bandFormat"
+                aria-label="합주 내보내기 형식"
+                aria-describedby="bandFormatHelp"
+              >
+                <optgroup label="합주와 악기별 WAV · MIDI">
+                  <option value="pack">트랙 묶음 ZIP</option>
+                </optgroup>
+                <optgroup label="합주 오디오">
+                  <option value="wav">합주 WAV</option>
+                  <option value="flac">합주 FLAC</option>
+                  <option value="mp3">합주 MP3</option>
+                </optgroup>
+                <optgroup label="전체 음표">
+                  <option value="mid">다중 트랙 MIDI</option>
+                </optgroup>
+                <optgroup label="선택한 악기만">
+                  <option value="stem" id="bandStemOption">
+                    선택한 트랙 WAV
+                  </option>
+                  <option value="part" id="bandPartOption">
+                    선택한 트랙 MIDI
+                  </option>
+                </optgroup>
+                <optgroup label="작업 파일">
+                  <option value="private" id="bandPrivate">
+                    원음 포함 개인용 합주
+                  </option>
+                </optgroup>
               </select>
-              <button id="bandExport" data-icon="export">내보내기</button>
+              <button
+                id="bandExport"
+                class="green"
+                data-icon="export"
+                aria-describedby="bandFormatHelp"
+              >
+                내보내기
+              </button>
             </div>
           </div>
           <div class="bandPlay">
@@ -566,15 +648,19 @@
               data-icon="start"
             ></button>
             <output id="bandClock" aria-live="off">0:00.0</output>
-            <input
-              type="range"
-              id="bandSeek"
-              aria-label="합주 재생 위치"
-              min="0"
-              value="0"
-              step="1"
-              max="1"
-            />
+            <div class="bandScrub">
+              <canvas id="bandWave" aria-hidden="true"></canvas>
+              <input
+                type="range"
+                id="bandSeek"
+                aria-label="합주 재생 위치"
+                title="좌우 방향키로 1초씩 이동 · Shift를 누르면 0.1초씩 이동"
+                min="0"
+                value="0"
+                step="1"
+                max="1"
+              />
+            </div>
             <span id="bandEnd">0:00.0</span>
             <button
               id="bandLoop"
@@ -614,6 +700,14 @@
                 함께
               </button>
             </div>
+            <button
+              id="bandOverview"
+              data-icon="bounds"
+              aria-controls="bandTracks"
+              title="모든 악기의 연주 구간을 한눈에 보기"
+            >
+              한눈에 보기
+            </button>
             <span id="bandProgress" role="status"></span>
           </div>
 
@@ -622,6 +716,13 @@
               <div class="bandOptions">
                 <div class="sizeTools">
                   <h2>연주할 악기</h2>
+                  <button
+                    id="bandTools"
+                    aria-expanded="false"
+                    aria-controls="bandActions bandModes"
+                  >
+                    편성
+                  </button>
                   <div
                     class="sizes"
                     id="bandSizes"
@@ -633,22 +734,37 @@
                     <button data-size="8">8트랙</button>
                     <button data-size="12">12트랙</button>
                   </div>
+                  <button
+                    id="bandMixer"
+                    aria-expanded="false"
+                    aria-controls="bandTracks"
+                    data-icon="mix"
+                  >
+                    믹서
+                  </button>
                   <strong id="bandCount" aria-live="polite"></strong>
                 </div>
-                <div class="row trackActions">
+                <div class="row trackActions" id="bandActions">
                   <button id="bandAdd" data-icon="plus">악기 추가</button>
                   <button id="bandLineup" data-icon="layers">
                     직접 고르기
                   </button>
+                  <button id="bandFile" data-icon="folder">
+                    여러 파일 넣기
+                  </button>
                   <button id="bandImport" data-icon="folder">
                     여러 파일 넣기
                   </button>
-                  <button id="bandMixReset" data-icon="speaker">
+                  <button
+                    id="bandMixReset"
+                    data-icon="speaker"
+                    title="모든 트랙의 음소거와 단독 재생을 해제해요."
+                  >
                     전체 듣기
                   </button>
                 </div>
               </div>
-              <div class="bandModes">
+              <div class="bandModes" id="bandModes">
                 <div class="modePick" role="group" aria-label="허밍 입력 방식">
                   <button id="bandAuto" aria-pressed="true" data-icon="wand">
                     자동 반주
@@ -685,15 +801,17 @@
                 </button>
               </div>
               <div class="bandLegend" aria-hidden="true">
-                <span>악기 선택</span><span>가락 출처</span
-                ><span>허밍 입력</span>
-                <span id="bandRuler">허밍 파일 놓기</span
+                <span>악기 선택</span><span>역할</span>
+                <span id="bandRuler"></span>
+                <span>허밍 입력</span
                 ><span class="mixHeading">듣기 · 음량</span>
               </div>
               <ol id="bandTracks" aria-label="악기별 허밍 입력과 연주"></ol>
               <div id="bandCounts">
                 <span id="bandStats"></span>
-                <span>한 트랙 최대 30초</span>
+                <span class="dropHint"
+                  >악기 줄에 파일을 놓아도 돼요 · 최대 30초</span
+                >
               </div>
               <div class="bandArrange" hidden>
                 <div class="row">
@@ -746,31 +864,7 @@
                 <button id="bandReturn" class="quiet" data-icon="close">
                   설정 닫기
                 </button>
-                <button
-                  id="bandRemove"
-                  data-icon="trash"
-                  class="quiet"
-                  title="선택 트랙 삭제"
-                >
-                  악기 빼기
-                </button>
               </div>
-              <div class="bandPair settingsMix">
-                <label>연주 역할<select id="bandRole"></select></label>
-                <label
-                  >좌우 위치 <output id="bandSide"></output
-                  ><input
-                    type="range"
-                    id="bandPan"
-                    min="-100"
-                    max="100"
-                    value="0"
-                /></label>
-              </div>
-              <label id="bandProtection"
-                ><input id="bandLock" type="checkbox" /> 다시 편성해도
-                유지</label
-              >
               <div class="bandTake">
                 <div class="bandSourceLine">
                   <b id="bandSource"></b>
@@ -799,49 +893,109 @@
                 </p>
                 <div class="bandPair">
                   <button id="bandEdit" data-icon="pen">음표 편집</button>
-                  <button id="bandCurrent" data-icon="wave">
+                  <button
+                    id="bandCurrent"
+                    data-icon="wave"
+                    title="허밍 독주에서 편집하던 가락을 여기에 적용해요."
+                  >
                     현재 가락 적용
                   </button>
                 </div>
               </div>
-              <div class="bandPair resetSource">
-                <button id="bandErase" data-icon="erase">이 줄 비우기</button>
-                <button id="bandRelink" data-icon="wand">
-                  자동 반주로 변경
-                </button>
-              </div>
-              <div id="bandTiming" class="bandPair">
-                <label
-                  >시간 맞춤<select id="bandSync">
-                    <option value="follow">박자 자동 맞춤</option>
-                    <option value="raw">녹음 그대로</option>
-                    <option value="first">첫 음 정렬</option>
-                    <option value="tempo">첫 음 + BPM</option>
-                    <option value="fit">구절 길이</option>
-                  </select></label
-                >
-                <label
-                  >시작 이동 (ms)<input
-                    type="number"
-                    id="bandOffset"
-                    step="10"
-                    min="-5000"
-                    max="5000"
-                    value="0"
-                /></label>
-              </div>
-              <div class="bandPair bandMore">
-                <button id="bandMain" data-icon="target">주선율로</button>
-                <button id="bandDuplicate" data-icon="layers">트랙 복제</button>
-              </div>
-              <div class="bandPair">
-                <button id="bandSaveStem" data-icon="export">
-                  이 트랙 WAV
-                </button>
-                <button id="bandSavePart" data-icon="export">
-                  이 트랙 MIDI
-                </button>
-              </div>
+              <section class="bandAdjust" aria-label="연주 설정">
+                <div class="partHeading">
+                  <h4>연주 설정</h4>
+                  <label id="bandProtection"
+                    ><input id="bandLock" type="checkbox" /> 다시 편성해도
+                    유지</label
+                  >
+                </div>
+                <div class="bandPair settingsMix">
+                  <label>연주 역할<select id="bandRole"></select></label>
+                  <label
+                    >좌우 위치 <output id="bandSide"></output
+                    ><input
+                      type="range"
+                      id="bandPan"
+                      min="-100"
+                      max="100"
+                      value="0"
+                  /></label>
+                </div>
+                <div id="bandTiming" class="bandPair">
+                  <label
+                    >시간 맞춤<select id="bandSync">
+                      <option value="follow">박자 자동 맞춤</option>
+                      <option value="raw">녹음 그대로</option>
+                      <option value="first">첫 음 정렬</option>
+                      <option value="tempo">첫 음 + BPM</option>
+                      <option value="fit">구절 길이</option>
+                    </select></label
+                  >
+                  <label
+                    >시작 이동 (ms)<input
+                      type="number"
+                      id="bandOffset"
+                      step="10"
+                      min="-5000"
+                      max="5000"
+                      value="0"
+                  /></label>
+                </div>
+              </section>
+              <section class="bandManage" aria-label="트랙 관리">
+                <div class="partHeading">
+                  <h4>트랙 관리</h4>
+                  <button
+                    id="bandRemove"
+                    data-icon="trash"
+                    class="quiet"
+                    title="악기와 이 줄의 허밍을 함께 제거해요. 실행 취소로 되돌릴 수 있어요."
+                  >
+                    악기 빼기
+                  </button>
+                </div>
+                <div class="bandPair bandMore">
+                  <button
+                    id="bandMain"
+                    data-icon="target"
+                    title="1번 악기와 이 트랙의 자리를 맞바꿔요."
+                  >
+                    주선율로
+                  </button>
+                  <button
+                    id="bandDuplicate"
+                    data-icon="layers"
+                    title="새 트랙으로 복제 · 최대 12트랙"
+                  >
+                    트랙 복제
+                  </button>
+                </div>
+                <div class="bandPair resetSource">
+                  <button
+                    id="bandErase"
+                    data-icon="erase"
+                    title="악기는 남기고 이 줄의 가락을 비워요. 실행 취소로 되돌릴 수 있어요."
+                  >
+                    이 줄 비우기
+                  </button>
+                  <button
+                    id="bandRelink"
+                    data-icon="wand"
+                    title="이 줄의 허밍을 주선율에 맞춘 자동 반주로 교체해요."
+                  >
+                    자동 반주로 변경
+                  </button>
+                </div>
+                <div class="bandPair">
+                  <button id="bandSaveStem" data-icon="export">
+                    이 트랙 WAV
+                  </button>
+                  <button id="bandSavePart" data-icon="export">
+                    이 트랙 MIDI
+                  </button>
+                </div>
+              </section>
             </aside>
           </div>
           <div class="bandExamples">
@@ -854,19 +1008,11 @@
           </div>
           <div class="bandFoot" hidden>
             <div>
-              <label id="bandIncludeRow" hidden
-                ><input id="bandInclude" type="checkbox" /> 합주 오디오에 주선율
-                허밍 원음 포함</label
-              >
               <p>
-                합주 저장은 트랙과 음표를 .band.json에 담아요. 녹음 원본은
-                제외해요. 나중에 트랙별 목소리도 들으려면 ‘원음 포함 개인용
-                합주’를 내보내세요. MIDI의 국악기 음색은 근사치예요.
+                <b>작업 저장</b>은 편성과 음표를 .band.json에 담아요. 녹음도
+                보관하려면 ‘원음 포함 개인용 합주’를 선택하세요.
               </p>
-              <p>
-                묶음에는 전체 트랙을 따로 담고, 합주 오디오에는 듣는 트랙만
-                담아요.
-              </p>
+              <p id="bandFormatHelp"></p>
             </div>
             <details>
               <summary>음원 출처</summary>
@@ -977,17 +1123,19 @@
           data-icon="close"
         ></button>
       </div>
-      <div
-        id="mapTabs"
-        class="modePick"
-        role="group"
-        aria-label="악기 배정 방식"
-      >
-        <button id="mapExisting">고른 악기에 넣기</button>
-        <button id="mapSuggested">허밍별 악기 추천</button>
+      <div class="pickerBody" id="bandMapBody">
+        <div
+          id="mapTabs"
+          class="modePick"
+          role="group"
+          aria-label="악기 배정 방식"
+        >
+          <button id="mapExisting">고른 악기에 넣기</button>
+          <button id="mapSuggested">허밍별 악기 추천</button>
+        </div>
+        <p id="mapNote"></p>
+        <ol id="mapRows" aria-label="파일별 트랙과 악기"></ol>
       </div>
-      <p id="mapNote"></p>
-      <ol id="mapRows" aria-label="파일별 트랙과 악기"></ol>
       <div class="mapFoot">
         <span id="mapCount" role="status"></span>
         <button id="mapCancel" class="quiet">취소</button>
@@ -1004,19 +1152,26 @@
           title="악기 선택 닫기"
         ></button>
       </div>
-      <p id="bandPickHint"></p>
-      <input
-        type="search"
-        id="bandSearch"
-        placeholder="악기 이름으로 검색"
-        aria-label="악기 이름으로 검색"
-        autocomplete="off"
-      />
-      <div id="bandPicked" hidden></div>
-      <div id="bandChoices"></div>
-      <p id="noInstruments" role="status" hidden>
-        일치하는 악기가 없어요. 이름의 일부만 입력해 보세요.
-      </p>
+      <div class="pickerBody" id="bandPickBody">
+        <p id="bandPickHint"></p>
+        <div class="pickBar">
+          <input
+            type="search"
+            id="bandSearch"
+            placeholder="악기 이름으로 검색"
+            aria-label="악기 이름으로 검색"
+            autocomplete="off"
+          />
+          <label id="pickLead" hidden
+            >주선율<select id="bandFirst" aria-label="주선율 악기"></select
+          ></label>
+        </div>
+        <div id="bandPicked" role="group" aria-label="선택한 악기" hidden></div>
+        <div id="bandChoices"></div>
+        <p id="noInstruments" role="status" hidden>
+          일치하는 악기가 없어요. 이름의 일부만 입력해 보세요.
+        </p>
+      </div>
       <div class="bandLine">
         <span id="bandChosen" role="status"></span>
         <button id="bandPickAdd" class="green" data-icon="plus">
@@ -1375,29 +1530,40 @@
       <div id="instructions">
         <h3>악기별 합주</h3>
         <p>
-          ‘5트랙 자동 합주 듣기’나 ‘12트랙 예시 듣기’를 누르면 ‘바람길’ 허밍
-          하나로 합주해요. 연주 중에 ‘합주’, ‘허밍’, ‘함께’를 바꿔 들어 보세요.
-          악기 한 줄만 바꾸는 방법은 ‘마이크 없이 따라 하기’에서 연습할 수
-          있어요.
+          ‘허밍 녹음’이나 ‘허밍 파일 열기’로 최대 30초 분량을 넣어 보세요. 1번
+          악기가 가락을 맡고 나머지 빈 줄에 반주가 붙어요. ‘개별 허밍’에서는
+          직접 넣은 줄만 연주해요.
         </p>
         <p>
-          먼저 3·5·8·12트랙 중 하나를 고르거나 악기를 직접 골라 보세요. 1번이
-          주선율이에요. 각 줄의 악기 이름을 눌러 바꿀 수 있어요.
+          ‘5트랙 자동 합주’와 ‘12트랙 예시’로 같은 허밍을 비교해 보세요. ‘마이크
+          없이 따라 하기’에서는 해금 한 줄만 바꿔 볼 수 있어요.
         </p>
         <p>
-          자동 반주에서는 1번에 허밍을 넣으면 빈 줄에만 반주가 붙어요. 개별
-          허밍에서는 녹음하거나 파일을 넣은 줄만 연주해요. 이미 입력한 허밍은 두
-          방식을 오가도 유지해요.
+          악기 이름을 눌러 바꾸고, 그 줄의 녹음이나 파일 버튼으로 별도 허밍을
+          넣으세요. 자동 반주로 돌아가도 직접 넣은 허밍은 유지돼요. 작은
+          화면에서는 ‘편성’에서 여러 파일을 넣거나 반주 방식을 바꿔요.
+        </p>
+        <p>
+          재생 중 ‘합주’, ‘허밍’, ‘함께’로 같은 구간을 비교해요. ‘한눈에 보기’는
+          연주 구간을 넓혀요. ‘편집 보기’나 Esc로 돌아오세요. 악기 옆 재생
+          버튼은 그 악기만 처음부터 들어요. ‘단독’은 합주에서 들을 악기를 고르는
+          설정이에요. 작은 화면에선 ‘믹서’를 열어 보세요.
         </p>
         <p>
           ‘합주 보정’은 악기가 함께 소리를 내는 시점과 세기, 울림을 맞춰요. 직접
-          움직인 음량과 좌우 위치는 유지해요. 엇박으로 부른 허밍을 그대로 두려면
-          그 줄의 ‘설정’에서 ‘녹음 그대로’를 고르세요.
+          움직인 음량과 좌우 위치는 유지해요. 부른 타이밍을 유지하려면 해당 줄의
+          설정에서 ‘녹음 그대로’를 고르세요.
         </p>
         <p>
-          설정에서 한 악기의 원음과 연주를 따로 듣거나 타이밍을 맞출 수 있어요.
-          합주 저장에는 목소리가 빠져요. 원음까지 저장하려면 내보내기에서 원음
-          포함 개인용 합주를 고르세요.
+          편집을 이어가려면 ‘작업 저장’을 누르세요. 녹음은 빼고 편성과 음표를
+          저장해요. ‘원음 포함 개인용 합주’에는 각 트랙의 녹음도 담겨요. 한
+          파일로 들으려면 ‘합주 WAV’나 ‘합주 MP3’를 고르고 ‘내보내기’를
+          누르세요. ‘1번 허밍 포함’을 체크하면 주선율의 목소리도 합주에
+          들어가요.
+        </p>
+        <p>
+          연주 구간을 누르면 그 시점으로 이동해요. 재생 막대에서는 좌우 방향키로
+          1초씩, Shift를 누른 채로 0.1초씩 움직여요.
         </p>
         <h3>허밍 독주</h3>
         <p>

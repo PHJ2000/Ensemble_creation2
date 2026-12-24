@@ -2167,7 +2167,8 @@ test("workspace: editing during practice keeps user input after exiting the less
 });
 
 async function dropExamples(p, index, keys) {
-  await p.locator(track(index) + ".bandName").evaluate(async (el, keys) => {
+  const target = index === null ? "#bandWelcome" : track(index) + ".bandName";
+  await p.locator(target).evaluate(async (el, keys) => {
     const transfer = new DataTransfer();
     for (const key of keys) {
       const r = await fetch("/api/hum/example/" + key);
@@ -2603,5 +2604,212 @@ test("workspace: a distribution can include the local studio example, without se
   assert.deepEqual(posts, [["wav", ["band"]]]);
   await p.click("#concertClose");
   assert.equal(await player.getAttribute("src"), null);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+});
+
+test("workspace: UI stages lead choice, cancels without changes, then starts with the chosen instrument", async (t) => {
+  const p = await tracksPage(t);
+  const patches = () =>
+    p
+      .locator("#bandTracks .bandName select")
+      .evaluateAll((rows) => rows.map((s) => s.value));
+  const original = await patches();
+  assert.deepEqual(original, [
+    "gayageum",
+    "haegeum",
+    "daegeum",
+    "geomungo",
+    "janggu",
+  ]);
+  assert.equal(await p.locator(".bandRegister i").count(), 4);
+  assert.equal(await p.locator("#bandTracks .dropSpace").count(), 0);
+  await p.click("#bandLineup");
+  assert.equal(await p.locator("#bandFirst option").count(), 4);
+  await p.selectOption("#bandFirst", "1");
+  assert.match(await p.textContent("#bandPicked .first"), /01 해금/);
+  await p.click("#bandPickClose");
+  assert.deepEqual(await patches(), original);
+  await p.click("#bandLineup");
+  await p.selectOption("#bandFirst", "1");
+  await p.click("#bandPickAdd");
+  await p.waitForFunction(() =>
+    document.getElementById("bandIntro").textContent.includes("해금"),
+  );
+  assert.deepEqual(await patches(), [
+    "haegeum",
+    "gayageum",
+    ...original.slice(2),
+  ]);
+  await bandFile(p, "#bandStartFile", await bandInput(p, "wind"));
+  await bandReady(p, 5, true);
+  assert.equal(await p.inputValue(track(1) + "select"), "haegeum");
+  assert.equal(await p.locator('#bandTracks [data-source="auto"]').count(), 4);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+  assert.ok(await p.isHidden("#bandWelcome"));
+  assert.ok(await p.isHidden("#bandFile"));
+  assert.equal(await p.inputValue("#bandFormat"), "pack");
+  assert.ok(!(await p.isChecked("#bandInclude")));
+  await p.check("#bandInclude");
+  await p.click(track(3) + ".trackSettings");
+  await p.selectOption("#bandFormat", "stem");
+  assert.match(await p.textContent("#bandStemOption"), /03 산조대금 WAV/);
+  assert.ok(await p.isHidden("#bandIncludeRow"));
+  await p.selectOption("#bandFormat", "wav");
+  assert.ok(!(await p.isChecked("#bandInclude")));
+});
+
+test("workspace: UI record, keyboard focus and file drop share the individual destination", async (t) => {
+  const p = await tracksPage(t, 375);
+  await p.click("#bandSeparate");
+  await p.waitForSelector("#bandSeparate[aria-pressed=true]");
+  await p.locator(track(3) + ".trackSettings").press("Enter");
+  await p.waitForSelector("#bandDetail:focus");
+  await p.keyboard.press("Escape");
+  assert.ok(await p.isVisible(track(3) + ".trackSettings:focus"));
+  assert.match(await p.textContent("#bandIntro"), /3번 산조대금/);
+  await p.click("#bandStartMic");
+  await p.waitForSelector("#recordFile:visible");
+  assert.match(await p.textContent("#recordTitle"), /03 산조대금/);
+  await p.keyboard.press("Escape");
+  await p.waitForSelector("#record", { state: "hidden" });
+  await dropExamples(p, null, ["spring"]);
+  await bandReady(p, 5, true);
+  assert.equal(await p.evaluate(() => window.micRequests), 1);
+  assert.ok(await p.isVisible(track(3) + ".hearRaw"));
+  assert.ok(await p.isHidden("#bandReference"));
+  assert.equal(await p.locator(".bandChart").count(), 1);
+  await p.click("#bandTools");
+  assert.ok(await p.isVisible("#bandSeparate"));
+  assert.equal(await p.getAttribute("#bandSeparate", "aria-pressed"), "true");
+  assert.equal(JSON.parse(await bandDownload(p)).layers[0].role, "empty");
+});
+
+test("workspace: UI listens on one clock and shows twelve rows on a phone without changing the project", async (t) => {
+  const p = await tracksPage(t, 390);
+  await p.setViewportSize({ width: 390, height: 844 });
+  let renders = 0;
+  p.on("request", (r) => {
+    if (r.url().endsWith("/band/play")) renders++;
+  });
+  await p.click("#bandTwelve");
+  await bandReady(p, 12, true);
+  await p.waitForSelector("#bandTracks > li.sounding");
+  const lastRow = (n) =>
+    p
+      .locator(track(n).trim())
+      .evaluate((e) => e.getBoundingClientRect().bottom);
+  assert.ok((await lastRow(4)) <= 844);
+  assert.ok(
+    await p.locator("#bandWave").evaluate((el) => {
+      const rgba = el
+        .getContext("2d")
+        .getImageData(0, 0, el.width, el.height).data;
+      return rgba.some((v, i) => i % 4 === 3 && i < rgba.length / 3 && v > 0);
+    }),
+  );
+  const start = +(await p.inputValue("#bandSeek"));
+  await p.click("#bandOverview");
+  await p.waitForSelector("#bandBoard.overview");
+  assert.ok((await lastRow(12)) <= 844);
+  assert.equal(await p.locator(".listenOne:visible").count(), 12);
+  assert.equal(await p.locator(".rowmic:visible").count(), 0);
+  assert.equal(await p.getAttribute("#bandPlay", "title"), "일시정지");
+  assert.ok(+(await p.inputValue("#bandSeek")) >= start);
+  await p.click('[data-hear="hum"]');
+  assert.equal(await p.locator(".sounding").count(), 0);
+  await p.click('[data-hear="music"]');
+  await p.waitForSelector(".sounding");
+  await p.click("#bandPlay");
+  assert.equal(await p.locator(".sounding").count(), 0);
+  const position = await p.inputValue("#bandSeek");
+  for (const width of [320, 390, 720, 721, 940, 945, 1280])
+    await buttonsFit(p, width, 844);
+  for (const [width, height] of [
+    [320, 568],
+    [844, 390],
+  ])
+    await buttonsFit(p, width, height, true);
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.keyboard.press("Escape");
+  assert.ok(await p.isVisible("#bandMixer"));
+  assert.equal(await p.inputValue("#bandSeek"), position);
+  assert.equal(await p.textContent("#bandState"), "예시");
+  await p.click("#bandMixer");
+  assert.equal(await p.locator(".bandStrip input:visible").count(), 12);
+  await p.click(track(2) + '[data-key="solo"]');
+  assert.ok(await p.isVisible(track(1).trim() + ".silent"));
+  await p.click("#bandOverview");
+  assert.ok(await p.isVisible("#bandMixReset"));
+  await p.click("#bandMixReset");
+  assert.equal(await p.locator(".bandSwitch[aria-pressed=true]").count(), 0);
+  await p.click(track(2) + ".overviewName");
+  assert.ok(await p.isVisible("#bandDetail"));
+  assert.match(await p.textContent("#bandSelected"), /02 해금/);
+  assert.equal(renders, 1);
+});
+
+test("workspace: UI keyboard editing restores the instrument field and supports fine seeking", async (t) => {
+  const p = await tracksPage(t);
+  const instrument = p.locator(track(3) + ".bandName select");
+  await instrument.focus();
+  await instrument.selectOption("yanggeum");
+  await p.waitForFunction(
+    () =>
+      document.querySelector(
+        "#bandTracks > li:nth-child(3).chosen .bandName select:focus",
+      )?.value === "yanggeum",
+  );
+  await p.locator("#bandFive").press("Enter");
+  await bandReady(p, 5, true);
+  await p.waitForSelector("#bandPlay:focus");
+  await p.waitForSelector(".sounding");
+  await p.keyboard.press("Enter");
+  await p.locator(track(1) + ".bandChart").press("Enter");
+  await p.waitForSelector("#bandSeek:focus");
+  await p.keyboard.press("Home");
+  await p.keyboard.press("ArrowRight");
+  await p.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await p.inputValue("#bandSeek"), "900");
+  assert.equal(await p.getAttribute("#bandSeek", "aria-valuetext"), "0:00.9");
+  await p.locator("#bandClear").press("Enter");
+  assert.equal(await instrument.inputValue(), "yanggeum");
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+});
+
+test("workspace: UI keeps undo, file import and the last instrument reachable on narrow screens", async (t) => {
+  const p = await tracksPage(t, 320);
+  await p.setViewportSize({ width: 320, height: 568 });
+  await p.click("#bandSeparate");
+  await p.waitForSelector("#bandUndo:enabled");
+  const layout = await p.evaluate(() => {
+    const undo = document.getElementById("bandUndo").getBoundingClientRect();
+    const files = document.getElementById("bandFile").getBoundingClientRect();
+    return files.right <= undo.left || files.bottom <= undo.top;
+  });
+  assert.ok(layout);
+  await p.click("#bandUndo");
+  await p.waitForSelector("#bandAuto[aria-pressed=true]");
+  await p.click("#bandLineup");
+  const finalChoice = p.locator("#bandChoices input:enabled").last();
+  await finalChoice.focus();
+  await finalChoice.scrollIntoViewIfNeeded();
+  assert.ok(
+    await finalChoice.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const apply = document
+        .getElementById("bandPickAdd")
+        .getBoundingClientRect();
+      const area = document
+        .getElementById("bandPickBody")
+        .getBoundingClientRect();
+      return (
+        rect.bottom <= area.bottom + 1 &&
+        area.bottom <= apply.top &&
+        apply.bottom <= innerHeight
+      );
+    }),
+  );
+  await p.keyboard.press("Escape");
+  assert.ok(await p.isHidden("#bandPicker"));
   assert.equal(await p.evaluate(() => window.micRequests), 0);
 });

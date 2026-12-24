@@ -39,6 +39,7 @@ FILES = {
     "band-lesson.js",
     "band-mapping.js",
     "band-view.js",
+    "band-monitor.js",
     "band-state.js",
     "band-io.js",
     "studio-archive.js",

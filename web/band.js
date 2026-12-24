@@ -1,6 +1,7 @@
-import { $, bindTitle, notices, press } from "./ui.js";
+import { $, bindTitle, notices, press, icon } from "./ui.js";
 import { clamp, time } from "./music-display.js";
 import { mapFiles } from "./band-mapping.js";
+import { BandMonitor } from "./band-monitor.js";
 import { BandLesson } from "./band-lesson.js";
 import { Concert } from "./band-concert.js";
 import { EditHistory } from "./edit-history.js";
@@ -19,6 +20,7 @@ import {
   drawTracks,
   drawHeader,
   focusSettings,
+  focusAfterEdit,
   updateMode,
   reflectAudition,
   showDetail,
@@ -68,6 +70,7 @@ export class BandRoom {
     this.history = new EditHistory(20);
     this.notice = notices($("bandNotice"), "problem", 4000, 7200);
     this.preview = new Preview();
+    this.monitor = new BandMonitor();
     this.buffers = new Map();
     this.player = new Transport(
       (s, on) => paintTime(this, s, on),
@@ -118,6 +121,16 @@ export class BandRoom {
         !this.state
       )
         return;
+      if (
+        e.code === "Escape" &&
+        $("bandBoard").classList.contains("overview") &&
+        !e.target.closest("input,select")
+      ) {
+        e.preventDefault();
+        this.overview(false);
+        $("bandOverview").focus({ preventScroll: true });
+        return;
+      }
       if (e.code === "Escape" && this.details && !e.target.closest("select")) {
         e.preventDefault();
         this.showSettings(false);
@@ -152,10 +165,22 @@ export class BandRoom {
     };
     $("bandReturn").onclick = () => this.showSettings(false);
     $("bandClose").onclick = () => this.close();
+    const start = (action) =>
+      this.rowAction(this.auto ? 0 : this.index, action);
+    $("bandStartMic").onclick = () => start("record");
+    $("bandStartFile").onclick = () => start("file");
     $("bandFile").onclick = () => this.pick("start");
     $("bandFive").onclick = () => this.demo(5);
     $("bandTwelve").onclick = () => this.demo(12);
     $("bandHow").onclick = () => $("help").click();
+    for (const id of ["bandTools", "bandMixer"]) {
+      const toggle = $(id);
+      toggle.onclick = () =>
+        toggle.setAttribute(
+          "aria-expanded",
+          String(toggle.getAttribute("aria-expanded") !== "true"),
+        );
+    }
     $("bandSizes").onclick = (event) => {
       const n = +event.target.closest("[data-size]")?.dataset.size;
       if (!n || !this.state || this.busy || n === this.state.band.layers.length)
@@ -206,11 +231,26 @@ export class BandRoom {
     $("bandFormat").onchange = () => this.include();
   }
   bindTransport() {
+    $("bandOverview").onclick = () =>
+      this.overview(!$("bandBoard").classList.contains("overview"));
     $("bandPlay").onclick = () => this.play();
     $("bandBlend").onclick = () => this.setBlend(!this.state.band.blend);
     $("bandBalance").onclick = () => this.setBlend(true, true);
     $("bandHome").onclick = () => this.player.seek(0);
     $("bandSeek").oninput = () => this.player.seek(+$("bandSeek").value / 1000);
+    $("bandSeek").onkeydown = (event) => {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        !["ArrowLeft", "ArrowRight"].includes(event.key)
+      )
+        return;
+      event.preventDefault();
+      const step =
+        (event.shiftKey ? 0.1 : 1) * (event.key === "ArrowLeft" ? -1 : 1);
+      this.player.seek(this.player.position() + step);
+    };
     $("bandLoop").onclick = () => {
       const on = !this.player.loop;
       const playing = this.player.active;
@@ -369,7 +409,7 @@ export class BandRoom {
 
     const marker = () => this.dialog.querySelector(".dropHere");
     const clear = () => marker()?.classList.remove("dropHere");
-    const target = (e) => e.target.closest("#bandTracks > li");
+    const target = (e) => e.target.closest("#bandTracks > li, #bandWelcome");
     this.dialog.addEventListener("dragover", (e) => {
       e.preventDefault();
       if (this.busy || !e.dataTransfer.types.includes("Files")) return;
@@ -410,7 +450,23 @@ export class BandRoom {
     $("bandGuideHint").hidden = !on;
     press($("bandGuideToggle"), on);
   }
+  overview(on) {
+    if ($("bandBoard").classList.contains("overview") === on) return;
+    if (on) {
+      this.details = false;
+      showDetail(this);
+    }
+    $("bandBoard").classList.toggle("overview", on);
+    const button = $("bandOverview");
+    button.lastChild.textContent = on ? "편집 보기" : "한눈에 보기";
+    button.title = on
+      ? "허밍 입력과 음량 조절로 돌아가기 (Esc)"
+      : "모든 악기의 연주 구간을 한눈에 보기";
+    if (on && $("bandTracks").getBoundingClientRect().top < 0)
+      $("bandTracks").scrollIntoView({ block: "start" });
+  }
   showSettings(open, i = this.index) {
+    if (open) this.overview(false);
     if (!this.state) return;
     this.select(i);
     this.details = open;
@@ -467,7 +523,6 @@ export class BandRoom {
       await this.accept(data, [], signal);
       this.details = false;
       showDetail(this);
-      $("bandRecord").focus({ preventScroll: true });
       this.notice.show(
         "예시를 비웠어요. 원하는 악기 줄에서 녹음하거나 파일을 넣어 보세요.",
       );
@@ -558,6 +613,7 @@ export class BandRoom {
     this.clip.stop();
     this.preview.cancel();
     this.player.clear();
+    this.monitor.clear();
     this.waitPlay = false;
     this.ready = this.rendering = false;
     if (this.lesson?.active) this.lesson.show();
@@ -601,6 +657,7 @@ export class BandRoom {
     this.clip.stop();
     this.waitPlay = false;
     this.player.pause();
+    const restoreFocus = focusAfterEdit(this);
     this.block(message);
     try {
       if (!this.info) {
@@ -625,7 +682,10 @@ export class BandRoom {
           this.rebuild(false);
       }
     } finally {
-      if (!signal.aborted) this.block("");
+      if (!signal.aborted) {
+        this.block("");
+        restoreFocus();
+      }
     }
   }
   reset(state, saved = false) {
@@ -941,7 +1001,9 @@ export class BandRoom {
             (!fresh && (intent === "replace" || hasInput(this.state.band))) ||
             files.length !== 1
           )
-            throw Error("합주 프로젝트는 위쪽 ‘열기’에서 한 개씩 열어 주세요.");
+            throw Error(
+              "합주 프로젝트는 위쪽 ‘작업 열기’에서 한 개씩 열어 주세요.",
+            );
           if (intent !== "load" && !this.leave()) return;
           const { data, inputs } = await reopen(take.project, signal);
           await this.accept(data, inputs, signal, { fresh: true, saved: true });
@@ -1065,6 +1127,7 @@ export class BandRoom {
     this.player.mode = mode;
     this.player.updatePan(pan);
     this.player.updateMix(mix);
+    this.monitor.reflect(this.player);
   }
   rebuild(play) {
     if (!playable(this.state)) {
@@ -1178,19 +1241,30 @@ export class BandRoom {
     this.single.stop();
     this.clip.stop();
     this.index = i;
+    if (!hasInput(this.state.band)) updateMode(this);
     reflectTracks(this);
     inspector(this);
   }
   include() {
-    const supports = ["wav", "flac", "mp3", "pack"].includes(
-      $("bandFormat").value,
-    );
+    const format = $("bandFormat");
     const copy = $("bandPrivate");
     copy.disabled = !this.state?.inputs.some(Boolean);
-    if (copy.disabled && $("bandFormat").value === "private")
-      $("bandFormat").value = "pack";
+    if (copy.disabled && format.value === "private") format.value = "pack";
+    const supports = ["wav", "flac", "mp3", "pack"].includes(format.value);
     $("bandIncludeRow").hidden = !this.state?.inputs[0] || !supports;
     if ($("bandIncludeRow").hidden) $("bandInclude").checked = false;
+    const hint =
+      {
+        pack: "ZIP에는 합주와 악기별 WAV·MIDI가 들어가요. 음소거한 트랙도 따로 담아요.",
+        mid: "모든 악기의 음표를 모아요. MIDI 재생기의 국악기 음색은 다를 수 있어요.",
+        stem: "선택한 악기 하나만 오디오 파일로 내보내요.",
+        part: "선택한 악기의 음표만 MIDI로 내보내요.",
+        private: "각 트랙의 허밍 원음이 들어가요. 공유하면 목소리도 전달돼요.",
+      }[format.value] || "음소거와 단독 설정을 반영해 합주 한 곡을 내보내요.";
+    format.title =
+      $("bandExport").title =
+      $("bandFormatHelp").textContent =
+        hint;
   }
   status() {
     this.notice.refresh();
@@ -1205,6 +1279,11 @@ export class BandRoom {
     $("bandClear").lastChild.textContent = this.exampleStart
       ? "예시 닫기"
       : "새 합주";
+    const symbol = this.exampleStart ? "close" : "plus";
+    if ($("bandClear").dataset.icon !== symbol) {
+      $("bandClear").dataset.icon = symbol;
+      icon($("bandClear"), symbol);
+    }
     $("bandClear").title = this.exampleStart
       ? "예시를 열기 전 편성으로 돌아가기"
       : "새 합주";
@@ -1248,6 +1327,7 @@ export class BandRoom {
     $("bandSummary").textContent = lead.score
       ? "녹음한 허밍과 고정한 악기는 남기고, 나머지 악기와 역할을 다시 골라요."
       : "";
+    if (!hasInput(band) || this.lesson.active) this.overview(false);
     drawHeader(this);
     drawTracks(this);
     reflectTracks(this);

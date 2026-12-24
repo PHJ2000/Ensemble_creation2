@@ -145,7 +145,7 @@ export class BandLesson {
       target.prepend(put);
     } else if (this.step !== 1) sample?.remove();
     box.hidden = !this.active;
-    $("bandBlend").hidden = this.active;
+    $("bandBlend").hidden = $("bandOverview").hidden = this.active;
     $("bandConcert").hidden =
       this.active || !this.room.state?.band.layers[0]?.score;
     if (!this.active) return;

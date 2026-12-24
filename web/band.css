@@ -40,6 +40,18 @@ body:has(#bandDialog[open]) .mast {
   height: 3px;
   background: var(--pine);
 }
+#bandSave {
+  background: #eff6f0;
+  color: var(--forest);
+  border-color: #cbdbd0;
+}
+#bandSave:hover:not(:disabled) {
+  background: #deece3;
+}
+body:has(#bandDialog[open]) .mast:has(#band.pending) #bandState {
+  font-weight: 650;
+  color: #923a1b;
+}
 #bandState {
   font-size: 0.81rem;
   color: var(--sub);
@@ -82,6 +94,13 @@ body:has(#bandDialog[open]) .mast {
 #bandDialog.populated {
   margin-top: 14px;
 }
+/* Swapping foreground and background colors together can briefly make
+   a toggle unreadable, especially between dark and light themes. */
+#bandControls :is([aria-pressed], [aria-expanded], #bandOverview) {
+  transition:
+    border-color 0.14s,
+    box-shadow 0.14s;
+}
 #bandControls {
   min-width: 0;
   margin: 0;
@@ -89,50 +108,89 @@ body:has(#bandDialog[open]) .mast {
   padding: 0;
 }
 #bandWelcome {
-  background: #f6efdc url("/web/ridge.svg") right 38% / auto 164% no-repeat;
-  padding: 23px clamp(20px, 3vw, 52px);
+  background: #f6efdc url("/web/ridge.svg") right 35% / auto 155% no-repeat;
+  padding: 23px clamp(22px, 3vw, 54px) 14px;
   border-radius: 17px;
   position: relative;
   isolation: isolate;
   overflow: hidden;
   box-shadow: inset 0 0 0 1px #4537240c;
 }
-#bandWelcome:before {
+#bandWelcome::before {
   position: absolute;
   inset: 0;
   z-index: -1;
   content: "";
-  background: linear-gradient(90deg, #f6efdc 36%, #f6efdc00 65%);
+  background: linear-gradient(90deg, #f6efdc 34%, #f6efdc00 66%);
+}
+#bandWelcome.dropHere {
+  outline: 3px dashed var(--pine);
+  outline-offset: -5px;
 }
 #bandHeading {
-  font: 850 clamp(1.6rem, 2.3vw, 2.35rem)/1.4 var(--serif);
+  font: 850 clamp(1.65rem, 2.45vw, 2.45rem)/1.4 var(--serif);
   letter-spacing: -0.065em;
   color: #143e36;
 }
-#bandWelcome p {
+#bandIntro {
   font-size: 0.98rem;
-  margin: 6px 0 16px;
+  margin: 5px 0 17px;
   line-height: 1.5;
   color: #354f46;
+  word-break: keep-all;
 }
-.introActions {
+.introActions,
+.introExamples {
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 .introActions button {
-  font-size: 0.93rem;
+  font-size: 0.97rem;
   border-radius: 9px;
-  padding: 0 16px;
-  min-height: 40px;
+  padding: 0 20px;
+  min-height: 44px;
 }
-#bandLearn {
-  padding: 0 9px;
-  color: var(--forest);
-  font-weight: 650;
+.introActions .green {
+  box-shadow: 0 3px 6px #1c43371c;
 }
-#bandLearn svg {
+.takeLimit {
+  font-size: 0.82rem;
+  color: #586251;
+  margin-left: 3px;
+}
+.introActions:has(#bandBring:not([hidden])) .takeLimit {
+  display: none;
+}
+.introExamples {
+  gap: 18px;
+  margin-top: 9px;
+}
+.introExamples button.link {
+  min-height: 34px;
+  padding: 0;
+  font-size: 0.865rem;
+  font-weight: 630;
+  color: #234c42;
+  gap: 4px;
+}
+.introExamples button.link:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  background: transparent;
+}
+.introExamples svg {
   width: 15px;
   height: 15px;
+}
+.introExamples #bandLearn {
+  font-weight: 530;
+}
+.introExamples #bandLearn::before {
+  content: "";
+  height: 12px;
+  width: 1px;
+  margin-right: 12px;
+  background: #6e7d6c68;
 }
 .bandBar,
 .bandPlay,
@@ -158,6 +216,23 @@ body:has(#bandDialog[open]) .mast {
 }
 .bandBar {
   margin: 0 0 10px;
+}
+#bandHistory {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.trackActions #bandHistory:has(#bandUndo[disabled] + #bandRedo[disabled]),
+.overview #bandHistory {
+  display: none;
+}
+#bandHistory button {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+#bandHistory button svg {
+  display: block;
 }
 #bandDialog:not(.populated) .bandBar {
   display: none;
@@ -192,9 +267,46 @@ body:has(#bandDialog[open]) .mast {
   white-space: nowrap;
 }
 #bandFormat {
-  width: auto;
+  width: 166px;
   font-size: 0.88rem;
+  text-overflow: ellipsis;
 }
+#bandFormat optgroup,
+#bandFormat option {
+  background: white;
+  color: var(--ink);
+}
+#bandIncludeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #415952;
+  white-space: nowrap;
+  padding: 0 8px;
+  min-height: 37px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+#bandIncludeRow input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+#bandIncludeRow:has(input:checked) {
+  color: #8e3817;
+  font-weight: 650;
+  background: #fff1de;
+  border-color: #e5ac7a;
+}
+#bandIncludeRow:has(input:checked) input {
+  accent-color: #953d1c;
+}
+#bandExport {
+  min-height: 37px;
+}
+
 @media (min-height: 510px) {
   #bandLesson[hidden] ~ #bandBoard .bandPlay {
     position: sticky;
@@ -202,7 +314,7 @@ body:has(#bandDialog[open]) .mast {
     z-index: 3;
     box-shadow: 0 2px 6px #113c3210;
   }
-  #bandBoard :is(button, select, input, #bandDetail, li) {
+  #bandBoard :is(button, select, input, #bandDetail, #bandTracks, li) {
     scroll-margin-block: 105px 18px;
   }
 }
@@ -233,10 +345,75 @@ body:has(#bandDialog[open]) .mast {
   background: #337366;
   color: white;
 }
-#bandSeek {
+.bandScrub {
+  position: relative;
   flex: 1;
-  accent-color: #ffbc80;
   min-width: 36px;
+  height: 34px;
+}
+#bandWave {
+  position: absolute;
+  pointer-events: none;
+  width: calc(100% - 4px);
+  height: 28px;
+  top: 3px;
+  left: 2px;
+}
+#bandSeek {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  height: 100%;
+  border-radius: 4px;
+  touch-action: pan-y;
+}
+#bandSeek::-webkit-slider-thumb {
+  appearance: none;
+  width: 5px;
+  height: 32px;
+  background: #ffc58d;
+  box-shadow: 0 0 0 1px #59311580;
+  border-radius: 2px;
+}
+#bandSeek::-moz-range-thumb {
+  width: 5px;
+  height: 32px;
+  border: none;
+  background: #ffc58d;
+  box-shadow: 0 0 0 1px #59311580;
+  border-radius: 2px;
+}
+.bandPlay :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  #bandSeek {
+    appearance: auto;
+  }
+  #bandWave {
+    display: none;
+  }
+}
+#bandOverview {
+  font-size: 0.85rem;
+  color: white;
+  padding: 0 9px;
+  gap: 5px;
+  background: transparent;
+  border-color: #639187;
+  min-height: 34px;
+}
+#bandOverview svg {
+  width: 16px;
+  height: 16px;
+}
+#bandOverview:hover:not(:disabled),
+.overview #bandOverview {
+  background: #fff;
+  border-color: #fff;
+  color: var(--forest);
 }
 #bandClock,
 #bandEnd {
@@ -246,6 +423,7 @@ body:has(#bandDialog[open]) .mast {
 #bandProgress {
   font-size: 0.82rem;
   color: #ffe2aa;
+  white-space: nowrap;
 }
 #bandProgress:empty {
   display: none;
@@ -400,13 +578,13 @@ body:has(#bandDialog[open]) .mast {
   color: #c5f2d6;
 }
 .bandDeck {
-  --cols: minmax(200px, 1.15fr) minmax(112px, 0.8fr) minmax(176px, 0.9fr)
-    minmax(166px, 2.6fr) 74px;
+  --cols: minmax(200px, 1.15fr) minmax(112px, 0.8fr) minmax(166px, 2.2fr) 157px
+    74px;
   --gx: 15px;
   --px: 21px;
 }
 .populated .bandDeck {
-  --cols: minmax(186px, 1.1fr) minmax(108px, 0.7fr) 198px minmax(136px, 1.7fr)
+  --cols: minmax(186px, 1.1fr) minmax(108px, 0.7fr) minmax(136px, 2.1fr) 198px
     minmax(225px, 1.38fr) 69px;
   --gx: 12px;
   --px: 15px;
@@ -511,6 +689,28 @@ body:has(#bandDialog[open]) .mast {
   background: color-mix(in srgb, var(--desk) 10%, white);
   color: var(--desk);
 }
+#bandTracks > li:is(.sounding, .audition) .patchArt {
+  color: white;
+  background: var(--desk);
+}
+#bandTracks > li:is(.sounding, .audition) .bandChart {
+  background: color-mix(in srgb, var(--desk) 10%, white);
+  border-color: color-mix(in srgb, var(--desk) 60%, white);
+}
+#bandTracks > li:is(.sounding, .audition)::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: clamp(14px, calc(50% - 4px), 26px);
+  border-left: 6px solid var(--desk);
+  border-block: 4px solid transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  #bandTracks > li.sounding .patchArt {
+    color: var(--desk);
+    background: color-mix(in srgb, var(--desk) 10%, white);
+  }
+}
 .instrumentMark {
   display: block;
   width: 28px;
@@ -611,22 +811,21 @@ body:has(#bandDialog[open]) .mast {
   width: 16px;
   height: 16px;
 }
+.takeActions button,
+.bandStrip .bandSwitch {
+  background: transparent;
+  border-color: transparent;
+  color: #415d58;
+}
 .takeActions .rowmic {
-  color: #983817;
+  color: #963c24;
+}
+.takeActions .rowmic:hover:not(:disabled) {
+  background: #ffede6;
   border-color: #ebc7b9;
-  background: #fff9f6;
 }
-.takeActions .rowmic:not(:disabled):hover {
-  background: #fbe7df;
-  border-color: #d28267;
-}
-#bandRecord {
-  color: #fff;
-  background: #b3472b;
-  border-color: #b3472b;
-}
-#bandRecord:hover:not(:disabled) {
-  background: #9a331a;
+.takeActions svg {
+  stroke-width: 1.85;
 }
 .dropSpace {
   width: 100%;
@@ -673,6 +872,40 @@ body:has(#bandDialog[open]) .mast {
 .bandExamples {
   justify-content: space-between;
   margin-top: 12px;
+}
+.bandRegister {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 0.815rem;
+  padding-inline-end: 8px;
+}
+.bandRegister span:only-child {
+  margin: auto;
+}
+.bandRegister span:not(:only-child) {
+  min-width: 2.2em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.bandRegister span:last-child:not(:only-child) {
+  text-align: right;
+}
+.bandRegister i {
+  display: block;
+  flex: 1;
+  background: #e8eeea;
+  border-radius: 5px;
+}
+.bandRegister i::after {
+  display: block;
+  content: "";
+  height: 6px;
+  background: var(--desk);
+  margin-left: var(--from);
+  width: var(--span);
+  border-radius: inherit;
 }
 .bandChart {
   position: relative;
@@ -734,6 +967,19 @@ body:has(#bandDialog[open]) .mast {
   border-color: transparent;
   background: transparent;
   color: #385869;
+}
+#bandTools,
+#bandMixer,
+.overviewName {
+  display: none;
+}
+.bandLevels {
+  display: contents;
+}
+#bandMixReset {
+  background: #fff0db;
+  border-color: #e9c395;
+  color: #713615;
 }
 .bandStrip {
   gap: 4px;

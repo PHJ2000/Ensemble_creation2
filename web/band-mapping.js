@@ -201,6 +201,6 @@ export function mapFiles(room, takes, files, signal) {
       dialog.close();
     };
     dialog.showModal();
-    dialog.scrollTop = 0;
+    $("bandMapBody").scrollTop = 0;
   });
 }

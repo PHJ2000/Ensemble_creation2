@@ -11,7 +11,7 @@ import {
   rowId as number,
   vacant,
 } from "./band-seats.js";
-import { clamp, time } from "./music-display.js";
+import { clamp, pitchName } from "./music-display.js";
 
 const tone = [
   "#006e5c",
@@ -136,9 +136,17 @@ export function drawHeader(room) {
   room.dialog.classList.toggle("populated", active);
   room.dialog.classList.toggle("dense", dense);
   $("bandWelcome").hidden = active;
+  // A single undo/redo group follows the active toolbar. Keeping it in
+  // the flex flow also leaves space for translated buttons on tiny screens.
+  const history = $("bandHistory");
+  const bar = active ? $("bandClear").parentElement : $("bandActions");
+  if (history.parentElement !== bar)
+    bar.insertBefore(history, active ? $("bandClear") : null);
+  $("bandStartMic").disabled = $("bandStartFile").disabled = false;
+  $("bandFile").hidden = active;
   $("bandSave").hidden = false;
   reflectBalance(band);
-  $("bandBlend").hidden = room.lesson.active;
+  $("bandBlend").hidden = $("bandOverview").hidden = room.lesson.active;
   document.querySelector(".bandPlay").hidden = !active;
   document.querySelector(".bandDelivery").hidden = !active;
   document.querySelector(".bandFoot").hidden = !active;
@@ -151,7 +159,10 @@ export function drawHeader(room) {
   $("bandImport").lastChild.textContent = replaceBacking(band)
     ? "반주에 파일 넣기"
     : "여러 파일 넣기";
-  $("bandMixReset").hidden = !active;
+  if (!active) {
+    $("bandTools").setAttribute("aria-expanded", "false");
+    $("bandMixer").setAttribute("aria-expanded", "false");
+  }
   $("bandGuideToggle").hidden = !active || band.layers.length < 2;
   $("bandConcert").hidden = !lead || room.lesson.active;
   const count = band.layers.length;
@@ -186,7 +197,12 @@ export function drawHeader(room) {
   }
   const ruler = $("bandRuler");
   ruler.replaceChildren();
-  if (!active) ruler.textContent = "허밍 파일 놓기";
+  if (!active)
+    ruler.append(
+      node("span", "낮음"),
+      node("span", "악기 음역"),
+      node("span", "높음"),
+    );
   else {
     const duration = (meta.duration + 1650) / 1000;
     for (let i = 0; i < 5; i++) {
@@ -200,18 +216,36 @@ export function updateMode(room) {
   const { band } = room.state;
   const lead = hasMelody(band);
   const linked = band.layers.filter((p) => !p.score && p.role !== "empty");
-  $("bandHeading").textContent = room.auto
-    ? "허밍 하나로 합주해 보세요"
-    : "악기마다 다른 허밍을 담아 보세요";
-  $("bandIntro").textContent = room.auto
-    ? "1번에 허밍을 녹음하거나 파일을 놓으세요. 다른 악기들이 함께 연주해요."
-    : "한 줄이 악기 하나예요. 원하는 줄에서 녹음하거나 허밍 파일을 놓으세요.";
+  let target;
+  if (!hasInput(band)) {
+    const i = room.auto ? 0 : room.index;
+    const name = room.info.instruments[band.layers[i].patch].name;
+    target = i + 1 + "번 " + name;
+    $("bandWelcome").dataset.index = i;
+    $("bandHeading").textContent = room.auto
+      ? "허밍 한 소절로 만드는 합주"
+      : "악기마다 다른 허밍을 담아 보세요";
+    $("bandIntro").textContent =
+      room.auto && band.layers.length > 1
+        ? target +
+          "에 가락을 넣으면 다른 " +
+          (band.layers.length - 1) +
+          "개 악기가 반주해요."
+        : target + "에 담을 허밍을 녹음하거나 파일을 열어 보세요.";
+    $("bandStartMic").title = target + "에 허밍 녹음 · 최대 30초";
+    $("bandStartFile").title = target + "에 허밍 파일 넣기 · 최대 30초";
+  }
   press($("bandAuto"), room.auto);
   press($("bandSeparate"), !room.auto);
   $("bandFill").hidden = !room.auto || !readyToFill(band).length;
   let description;
   if (!lead && room.auto)
-    description = "1번에 주선율을 넣으면 빈 줄에만 반주를 채워요.";
+    description =
+      "악기 이름을 눌러 바꿔 보세요. 각 줄에 다른 허밍도 넣을 수 있어요.";
+  else if (target && !room.auto && band.layers.length > 8)
+    description =
+      target +
+      "에 입력해요. 다른 악기에는 그 줄의 녹음이나 파일 버튼으로 넣으세요.";
   else if (!room.auto)
     description = linked.length
       ? "반주를 껐어요. 직접 넣은 허밍만 들려요. 자동 반주를 누르면 다시 켜져요."
@@ -244,6 +278,33 @@ function origin(room, p, i) {
   ];
 }
 
+// Keep every instrument on one keyboard scale so changing a row or
+// adding a lower voice never moves the reference points on other rows.
+function register(info) {
+  const field = node("div", undefined, "bandRegister");
+  if (!info.range) {
+    field.append(
+      node("span", info.drum ? "타악기 · 허밍의 박자로 연주" : info.group),
+    );
+    return field;
+  }
+  const [low, high] = info.range;
+  const rail = node("i");
+  // A0 to C8 inclusive.
+  rail.style.setProperty("--from", ((low - 21) / 88) * 100 + "%");
+  rail.style.setProperty("--span", ((high - low + 1) / 88) * 100 + "%");
+  field.append(
+    node("span", pitchName(low)),
+    rail,
+    node("span", pitchName(high)),
+  );
+  field.title =
+    info.name + " 연주 음역 · " + pitchName(low) + " – " + pitchName(high);
+  field.setAttribute("role", "img");
+  field.setAttribute("aria-label", field.title);
+  return field;
+}
+
 function timeline(room, p, i, info, title) {
   const events = room.state.meta.tracks[i];
   if (p.role === "empty" || (!room.auto && !p.score)) {
@@ -268,7 +329,11 @@ function timeline(room, p, i, info, title) {
       room.single.stop();
       room.clip.stop();
       room.select(i);
-      if (!event.detail || !room.player.rendered) return;
+      if (!room.player.rendered) return;
+      if (!event.detail) {
+        $("bandSeek").focus();
+        return;
+      }
       const rect = line.getBoundingClientRect();
       room.player.seek(
         Math.max(0, (event.clientX - rect.left) / rect.width) *
@@ -282,7 +347,8 @@ function timeline(room, p, i, info, title) {
   canvas.height = 90;
   chart(canvas, events, room.state.meta.duration + 1650, i, info.drum);
   line.append(canvas, node("i"));
-  line.title = title + " · " + events.length + "음";
+  line.title = title + " · " + events.length + "음 · 클릭한 위치로 이동";
+  line.setAttribute("aria-description", "Enter로 재생 위치 막대로 이동");
   if (!events.length) {
     const message = node(
       "span",
@@ -308,7 +374,8 @@ function mixControls(room, p, i, title) {
   listen.title = title + " 한 악기만 처음부터 들어요. 합주 설정은 그대로예요.";
   listen.dataset.action = "listen";
   press(listen, false);
-  strip.append(listen);
+  const sliders = node("div", undefined, "bandLevels");
+  strip.append(listen, sliders);
   for (const [key, symbol, label] of [
     ["mute", "음소거", "음소거"],
     ["solo", "단독", "단독 재생"],
@@ -325,7 +392,7 @@ function mixControls(room, p, i, title) {
         : "합주에서 이 악기를 끄거나 켜요.";
     b.dataset.key = key;
     b.disabled = !sound;
-    strip.append(b);
+    sliders.append(b);
   }
   const level = node("input");
   level.type = "range";
@@ -336,7 +403,7 @@ function mixControls(room, p, i, title) {
   level.setAttribute("aria-label", title + " 음량");
   level.oninput = () => room.fader(i, "gain", +level.value);
   level.onchange = () => room.finishFader();
-  strip.append(level, node("output", String(p.gain)));
+  sliders.append(level, node("output", String(p.gain)));
   return strip;
 }
 
@@ -365,6 +432,15 @@ export function drawTracks(room) {
     const patch = instrument(room.info, p, i, (key) => room.instrument(i, key));
     patch.title = title + " · 악기 바꾸기";
     name.append(numberButton, art, patch);
+    if (active) {
+      const short = control(
+        info.name,
+        title + " 편집 보기",
+        edit,
+        "overviewName",
+      );
+      name.append(short);
+    }
     const badge = control("", title + " " + label + " 설정", edit, "bandBadge");
     badge.append(node("b", label));
     if (p.score) {
@@ -415,7 +491,8 @@ export function drawTracks(room) {
       "mix",
     );
     settings.setAttribute("aria-controls", "bandDetail");
-    item.append(name, badge, actions, timeline(room, p, i, info, title));
+    const chart = active ? timeline(room, p, i, info, title) : register(info);
+    item.append(name, badge, chart, actions);
     if (active) item.append(mixControls(room, p, i, title));
     item.append(settings);
     fragment.append(item);
@@ -464,6 +541,13 @@ export function reflectTracks(room) {
   const { band, meta } = room.state;
   const { layers } = band;
   const { mix } = levels(layers, -1, false, room.auto);
+  const selected = layers[room.index];
+  const label =
+    number(room.index) + " " + room.info.instruments[selected.patch].name;
+  if ($("bandStemOption").textContent !== label + " WAV") {
+    $("bandStemOption").textContent = label + " WAV";
+    $("bandPartOption").textContent = label + " MIDI";
+  }
   const rows = [...$("bandTracks").children];
   rows.forEach((row, i) => {
     const p = layers[i];
@@ -497,7 +581,11 @@ export function reflectTracks(room) {
   $("bandGuideToggle").title = room.ready
     ? "녹음할 때 다른 악기 연주를 함께 들어요. 이어폰을 사용하세요."
     : "악기 연주가 준비되면 사용할 수 있어요.";
-  $("bandMixReset").disabled = !layers.some((p) => p.solo || p.mute);
+  const solo = layers.filter((p) => p.solo).length;
+  const muted = layers.filter((p) => p.mute).length;
+  $("bandMixReset").hidden = !solo && !muted;
+  $("bandMixReset").lastChild.textContent =
+    (solo ? "단독 " + solo : "음소거 " + muted) + " · 전체 듣기";
 }
 
 export function showDetail(room) {
@@ -508,13 +596,61 @@ export function showDetail(room) {
   for (const b of $("bandTracks").querySelectorAll(".trackSettings"))
     b.setAttribute("aria-expanded", String(room.details && row.contains(b)));
 }
+// Applying an edit temporarily disables the fieldset and may replace its
+// entire list. Leave a keyboard user on the equivalent control afterwards,
+// unless focus has deliberately moved to a dialog or a different workspace.
+export function focusAfterEdit(room) {
+  const source = document.activeElement;
+  const row = source?.closest("#bandTracks > li");
+  const wasEmpty = !room.state || !hasInput(room.state.band);
+  const index = row?.dataset.index;
+  const selector = source?.matches(".bandName select")
+    ? ".bandName select"
+    : source?.dataset.action
+      ? '[data-action="' + source.dataset.action + '"]'
+      : null;
+  return () => {
+    if (
+      !room.dialog.open ||
+      !room.state ||
+      !room.info ||
+      (document.activeElement !== document.body &&
+        document.activeElement !== source &&
+        document.activeElement !== room.dialog)
+    )
+      return;
+    const empty = !hasInput(room.state.band);
+    if (room.lesson.active) return;
+    let target;
+    if (wasEmpty !== empty) {
+      target = empty ? $("bandStartMic") : $("bandPlay");
+    } else if (
+      source?.isConnected &&
+      source.matches("button, select, input") &&
+      source.getClientRects().length
+    ) {
+      target = source;
+    } else if (selector && row) {
+      target = $("bandTracks").children[index]?.querySelector(selector);
+    } else if (row) {
+      target =
+        $("bandTracks").children[room.index]?.querySelector(".trackSettings");
+    }
+    target?.focus({ preventScroll: true });
+  };
+}
+
 export function focusSettings(room, open) {
   const row = $("bandTracks").children[room.index];
   const el = open ? $("bandDetail") : row.querySelector(".trackSettings");
   el.focus({ preventScroll: true });
   const rect = el.getBoundingClientRect();
-  if (rect.bottom > innerHeight - 15 || rect.top < 0)
-    el.scrollIntoView({ block: open ? "center" : "nearest" });
+  const top =
+    document.querySelector(".bandPlay").getBoundingClientRect().height + 12;
+  if (rect.bottom > innerHeight - 15 || rect.top < top)
+    el.scrollIntoView({
+      block: rect.height > innerHeight - top - 15 ? "start" : "nearest",
+    });
 }
 
 export function inspector(room) {
@@ -533,9 +669,8 @@ export function inspector(room) {
   $("bandEdit").hidden = !p.score;
   $("bandMain").hidden = !take || item.drum;
   $("bandProtection").hidden = take || !filled;
-  $("bandDetail").classList.toggle("noTake", !filled);
   showDetail(room);
-  $("bandSelected").textContent = number(i) + "  " + item.name;
+  $("bandSelected").textContent = number(i) + " " + item.name;
   $("bandRole").replaceChildren();
   for (const [role, label] of Object.entries(room.info.roles)) {
     if (
@@ -587,7 +722,6 @@ export function panLabel(value) {
 }
 
 export function paintTime(room, sec, playing) {
-  const pos = room.player?.length || 0;
   const waiting = !playing && !!room.waitPlay;
   if (
     room.playing !== playing ||
@@ -611,10 +745,5 @@ export function paintTime(room, sec, playing) {
     el.setAttribute("aria-label", label);
     icon(el, playing || waiting ? "pause" : "play");
   }
-  $("bandClock").textContent = time(sec);
-  $("bandSeek").value = Math.round(sec * 1000);
-  $("bandTracks").style.setProperty(
-    "--at",
-    (pos ? (sec / pos) * 100 : 0) + "%",
-  );
+  room.monitor.position(room, sec, playing);
 }

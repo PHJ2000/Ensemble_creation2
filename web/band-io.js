@@ -11,6 +11,7 @@ import { $, node, icon, saveFile } from "./ui.js";
 import { BAND_VERSION } from "./band-state.js";
 import { choices } from "./band-view.js";
 import { mark } from "./band-art.js";
+import { rowId } from "./band-seats.js";
 
 export async function listen(input, title, detection, signal) {
   const answer = await parse(
@@ -141,47 +142,65 @@ export function choose(info, free, add, mode = "add", current = []) {
   if (setup) {
     $("bandPickTitle").textContent = "연주할 악기 고르기";
     $("bandPickHint").textContent =
-      "첫 번째 악기가 주선율을 맡아요. 고른 악기 순서대로 한 줄씩 만들어요.";
+      "고른 순서대로 트랙을 만들어요. 주선율로 고른 악기는 1번으로 옮겨요.";
     confirm.textContent = "선택한 악기로 시작";
   }
   const group = $("bandChoices");
   group.replaceChildren();
   const selected = current.slice(),
     sections = new Map();
+  const first = $("bandFirst");
+  const search = $("bandSearch");
+  $("pickLead").hidden = !setup;
+  first.onchange = () => {
+    // Only the picker's draft changes. Cancel must not alter the board.
+    const [patch] = selected.splice(Number(first.value), 1);
+    selected.unshift(patch);
+    refresh();
+  };
   function refresh() {
-    $("bandChosen").textContent =
-      selected.length + "개 선택 · " + free + "개까지 추가 가능";
-    const lead = selected[0];
-    const bad = setup && lead && info.instruments[lead].drum;
-    if (setup)
-      $("bandChosen").textContent = bad
-        ? "주선율은 타악기 외의 악기를 먼저 골라 주세요."
-        : selected.length + " / " + free + "개 선택";
-    $("bandPickAdd").disabled = !selected.length || !!bad;
+    const bad = setup && selected.length && info.instruments[selected[0]].drum;
+    $("bandChosen").textContent = bad
+      ? "주선율로 쓸 선율 악기를 골라 주세요."
+      : selected.length + " / " + free + "개 선택";
+    confirm.disabled = !selected.length || !!bad;
     const summary = $("bandPicked");
-    summary.hidden = !setup;
-    if (setup) {
-      summary.replaceChildren();
-      const clear = node("button", "선택 해제", "quiet");
-      clear.onclick = () => {
-        selected.length = 0;
-        refresh();
-      };
-      summary.append(clear);
-      for (const [i, key] of selected.entries()) {
-        const tag = node(
-          "button",
-          (i === 0 ? "주선율 · " : "") + info.instruments[key].name,
-        );
-        icon(tag, "close");
-        tag.onclick = () => {
-          selected.splice(i, 1);
-          refresh();
-        };
-        tag.title = info.instruments[key].name + " 선택 해제";
-        summary.append(tag);
-      }
+    summary.hidden = !selected.length;
+    summary.replaceChildren();
+    first.replaceChildren();
+    if (!selected.length || bad) {
+      const opt = new Option("선율 악기 선택", "");
+      opt.disabled = true;
+      first.add(opt);
     }
+    const clear = node("button", "전체 해제", "quiet");
+    clear.onclick = () => {
+      selected.length = 0;
+      refresh();
+      search.focus();
+    };
+    summary.append(clear);
+    for (const [i, key] of selected.entries()) {
+      const { name, drum } = info.instruments[key];
+      const label = rowId(i) + " " + name;
+      if (setup && !drum) first.add(new Option(label, String(i)));
+      const tag = node("button", setup ? label : name);
+      tag.classList.toggle("first", setup && i === 0 && !bad);
+      tag.title = tag.textContent + " 선택 해제";
+      tag.setAttribute("aria-label", tag.title);
+      icon(tag, "close");
+      tag.onclick = () => {
+        selected.splice(i, 1);
+        refresh();
+        (selected.length
+          ? summary.children[Math.min(i + 1, selected.length)]
+          : search
+        ).focus();
+      };
+      summary.append(tag);
+    }
+    first.value = bad || !selected.length ? "" : "0";
+    first.disabled = !selected.some((key) => !info.instruments[key].drum);
     for (const c of group.querySelectorAll("input")) {
       c.checked = selected.includes(c.value);
       c.disabled =
@@ -189,12 +208,14 @@ export function choose(info, free, add, mode = "add", current = []) {
         (!c.checked && selected.length >= free);
     }
   }
+  const unavailable = node("details", undefined, "unavailable");
+  unavailable.append(node("summary", "관현악 악기 · 음원 설치 후 사용"));
   for (const [key, item, title] of choices(info, false)) {
     if (!sections.has(title)) {
       const set = node("fieldset");
       set.append(node("legend", title));
       sections.set(title, set);
-      group.append(set);
+      (item.ready ? group : unavailable).append(set);
     }
     const label = node("label"),
       input = node("input");
@@ -211,11 +232,7 @@ export function choose(info, free, add, mode = "add", current = []) {
     if (!item.ready) label.title = "관현악 음원을 설치하면 사용할 수 있어요.";
     sections.get(title).append(label);
   }
-  if (!info.orchestra)
-    group.append(
-      node("p", "관현악은 스튜디오 음원을 설치한 뒤 선택할 수 있어요."),
-    );
-  const search = $("bandSearch");
+  if (!info.orchestra) group.append(unavailable);
   const filter = (text) => text.toLowerCase().replaceAll(/\s/g, "");
   search.value = "";
   search.oninput = () => {
@@ -233,6 +250,8 @@ export function choose(info, free, add, mode = "add", current = []) {
       set.hidden = !matches;
       count += matches;
     }
+    unavailable.hidden = !unavailable.querySelector("fieldset:not([hidden])");
+    unavailable.open = !!needle;
     $("noInstruments").hidden = !!count;
   };
   search.oninput();
@@ -243,5 +262,5 @@ export function choose(info, free, add, mode = "add", current = []) {
     add([...selected]);
   };
   $("bandPicker").showModal();
-  $("bandPicker").scrollTop = 0;
+  $("bandPickBody").scrollTop = 0;
 }
