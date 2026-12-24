@@ -12,6 +12,7 @@ import {
   fitInputs,
   changeInstrument,
   addLayer,
+  addTakes,
   pending,
 } from "./band-state.js";
 import {
@@ -499,7 +500,7 @@ export class BandRoom {
     this.waitPlay = false;
     this.player.pause();
     this.intent = intent;
-    $("bandFiles").multiple = intent === "add";
+    $("bandFiles").multiple = intent === "add" || intent === "start";
     $("bandFiles").click();
   }
   import(files, intent) {
@@ -511,6 +512,10 @@ export class BandRoom {
         throw Error("한 합주에 최대 12개 트랙까지 추가할 수 있어요.");
       const takes = [];
       for (const file of files) {
+        if (files.length > 1)
+          this.block(
+            `허밍을 분석하고 있어요 · ${takes.length + 1} / ${files.length}`,
+          );
         const take = await readTake(file, this.detectionSettings(), signal);
         signal.throwIfAborted();
         if (take.project) {
@@ -522,26 +527,18 @@ export class BandRoom {
         }
         takes.push(take);
       }
-      if (fresh && takes.length === 1) await this.start(takes[0], signal);
+      if (fresh && takes.length === 1)
+        await this.start(takes[0], signal, !!takes[0].suggestions);
       else if (intent === "replace")
         await this.replace(takes[0], this.index, signal);
       else {
-        let band = fresh
-          ? {
-              version: "sorieum-band-1",
-              title: takes[0].score.title,
-              layers: [
-                addLayer(takes[0].score.instrument, "lead", takes[0].score),
-              ],
-            }
-          : this.state.band;
-        const inputs = fresh ? [takes[0].input] : [...this.state.inputs];
-        for (const take of takes.slice(fresh ? 1 : 0)) {
-          band = withTake(band, band.layers.length, take.score);
-          inputs.push(take.input);
-        }
+        const { band, inputs } = addTakes(fresh ? null : this.state, takes);
         const answer = await parse("band/check", { band }, signal, 3);
         await this.accept(answer, inputs, signal, { fresh, index: initial });
+        if (fresh)
+          this.notice.show(
+            "첫 파일이 주선율이에요. 다른 트랙을 고르고 ‘주선율로’를 눌러 바꿀 수 있어요.",
+          );
       }
       if (takes.some((t) => t.clipped))
         this.notice.show(

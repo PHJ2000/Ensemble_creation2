@@ -30,9 +30,48 @@ export function addLayer(patch, role = "mirror", score = null) {
     pan: 0,
     mute: false,
     solo: false,
-    locked: true,
+    locked: role !== "take" && role !== "lead",
     offset: 0,
     sync: "raw",
+  };
+}
+
+// Reserve the instruments from existing tracks and imported project files.
+// Prefer a different voice for every raw recording, then reuse the least
+// frequent patches in the order recommended for each take's range.
+function assignTakes(takes, layers) {
+  const counts = new Map();
+  const reserve = (key) => counts.set(key, (counts.get(key) || 0) + 1);
+  for (const layer of layers) reserve(layer.patch);
+  for (const take of takes)
+    if (!take.suggestions?.length) reserve(take.score.instrument);
+  return takes.map((take) => {
+    if (!take.suggestions?.length) return take;
+    const instrument = [...take.suggestions].sort(
+      (a, b) => (counts.get(a) || 0) - (counts.get(b) || 0),
+    )[0];
+    reserve(instrument);
+    return { ...take, score: { ...take.score, instrument } };
+  });
+}
+
+// Compute the new project in one operation so a failed import leaves the
+// previous session and every raw recording untouched.
+export function addTakes(state, files) {
+  const takes = assignTakes(files, state?.band.layers || []);
+  const { score } = takes[0];
+  let band = state?.band ?? {
+    version: BAND_VERSION,
+    space: score.space,
+    title: score.title,
+    layers: [{ ...addLayer(score.instrument, "lead", score), gain: 96 }],
+  };
+  for (const take of takes.slice(state ? 0 : 1)) {
+    band = withTake(band, band.layers.length, take.score);
+  }
+  return {
+    band,
+    inputs: [...(state?.inputs || []), ...takes.map((t) => t.input)],
   };
 }
 

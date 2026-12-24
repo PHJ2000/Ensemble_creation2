@@ -1,5 +1,6 @@
 """The multitrack desk reuses the supplied recordings and the existing arranger."""
 
+import base64
 import io
 import json
 import struct
@@ -326,6 +327,30 @@ class BandAPI(unittest.TestCase):
 
     def post(self, kind, raw, headers=HEAD):
         return self.client.post("/api/hum/band/" + kind, json=raw, headers=headers)
+
+    def test_take_choices_match_single_lead_and_do_not_alter_the_score(self):
+        uri = "/api/hum/listen"
+        for key in ("spring", "ripple"):
+            payload = {"audio": base64.b64encode(write_audio(recording(key))).decode()}
+            original = self.client.post(uri, headers=HEAD, json=payload).json
+            self.assertNotIn("suggestions", original)
+            ranked = self.client.post(
+                uri, headers=HEAD, json={**payload, "suggest": True}
+            ).json
+            self.assertEqual(ranked["score"], original["score"])
+            choices = ranked["suggestions"]
+            self.assertEqual(len(choices), 9)
+            self.assertEqual(len(set(choices)), 9)
+            self.assertEqual(
+                choices[0],
+                self.post(
+                    "recommend", {"score": ranked["score"], "chooseLead": True}
+                ).json["band"]["layers"][0]["patch"],
+            )
+        invalid = self.client.post(
+            uri, headers=HEAD, json={**payload, "suggest": "true"}
+        )
+        self.assertEqual(invalid.status_code, 422)
 
     def test_recommend_preview_and_reopen(self):
         res = self.post("recommend", {"score": take().data()})

@@ -19,7 +19,7 @@ export async function listen(input, title, detection, signal) {
     3,
   );
   if (input.instrument) answer.score.instrument = input.instrument;
-  return { score: answer.score, input, clipped: answer.clipped };
+  return { ...answer, input };
 }
 
 export async function example(signal) {
@@ -54,7 +54,7 @@ export async function readTake(file, settings, signal) {
     )
       .slice(0, 60)
       .join("") || "나의 허밍";
-  return listen(Sori.pack(pcm), title, settings, signal);
+  return listen(Sori.pack(pcm), title, { ...settings, suggest: true }, signal);
 }
 
 export async function reopen(project, signal) {

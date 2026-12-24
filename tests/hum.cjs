@@ -1600,3 +1600,111 @@ test("band: changing one patch reuses all other buffers and keeps playback posit
   await bandReady(p, 8, true);
   assert.deepEqual(keys.at(-1), []);
 });
+
+test("band: start from six separate recordings, promote one, keep original takes after assignment", async (t) => {
+  const p = await pageFor(t);
+  p.setDefaultTimeout(25000);
+  await p.click("#band");
+  const takes = [];
+  // Split the three bundled mono PCM examples into six unique audio inputs.
+  for (const key of ["wind", "ripple", "spring"]) {
+    const { buffer } = await bandInput(p, key);
+    assert.equal(buffer.toString("ascii", 36, 40), "data");
+    const mid = 44 + Math.floor((buffer.length - 44) / 4) * 2;
+    for (const [a, b] of [
+      [44, mid],
+      [mid, buffer.length],
+    ]) {
+      const wav = Buffer.concat([
+        buffer.subarray(0, 44),
+        buffer.subarray(a, b),
+      ]);
+      wav.writeUInt32LE(wav.length - 8, 4);
+      wav.writeUInt32LE(wav.length - 44, 40);
+      takes.push({
+        name: "허밍-" + takes.length + ".wav",
+        mimeType: "audio/wav",
+        buffer: wav,
+      });
+    }
+  }
+  await bandFile(p, "#bandFile", takes);
+  await bandReady(p, 6, true);
+  const project = JSON.parse(await bandDownload(p));
+  const layers = project.layers;
+  assert.equal(new Set(layers.map((l) => l.patch)).size, 6);
+  assert.ok(
+    (await p.locator("#bandTracks .bandBadge").nth(2).textContent()).includes(
+      "허밍-2",
+    ),
+  );
+  assert.equal(
+    new Set(layers.map((l) => JSON.stringify(l.score.notes))).size,
+    6,
+  );
+  for (const [i, layer] of layers.entries()) {
+    assert.equal(layer.score.title, "허밍-" + i);
+    assert.equal(layer.role, i ? "take" : "lead");
+    assert.equal(layer.score.instrument, layer.patch);
+  }
+  assert.ok(!JSON.stringify(project).includes('"audio"'));
+  const midi = await bandDownload(p, "mid");
+  assert.equal(midi.readUInt16BE(10), 7);
+  await p.locator("#bandTracks .bandId").nth(4).click();
+  await p.click("#bandMain");
+  await p.waitForFunction(
+    () => document.getElementById("bandSource").textContent === "허밍-4",
+  );
+  await bandReady(p, 6, true);
+  const switched = JSON.parse(await bandDownload(p));
+  assert.deepEqual(switched.layers[0].score.notes, layers[4].score.notes);
+  assert.deepEqual(switched.layers[4].score.notes, layers[0].score.notes);
+  assert.equal(await p.isEnabled("#bandChooseLead"), true);
+  // Six recordings plus three linked tones, and only include percussion
+  // after explicitly selecting a jangdan.
+  await p.selectOption("#bandRhythm", "none");
+  await p.click("#bandRecommend");
+  await bandReady(p, 9, true);
+  await p.selectOption("#bandRhythm", "gutgeori");
+  await p.click("#bandRecommend");
+  await bandReady(p, 12, true);
+  const again = JSON.parse(await bandDownload(p));
+  assert.deepEqual(again.layers.slice(1, 6), switched.layers.slice(1));
+  assert.deepEqual(again.layers[0].score.notes, layers[4].score.notes);
+});
+test("band: protect manually chosen instruments and reject a broken batch atomically", async (t) => {
+  const p = await bandExample(t);
+  const initial = JSON.parse(await bandDownload(p));
+  const clip = await bandInput(p, "ripple");
+  await bandFile(p, "#bandImport", [
+    clip,
+    documentFile("existing.band.json", initial),
+  ]);
+  await p.waitForFunction(() =>
+    document.getElementById("bandNotice").textContent.includes("한 개씩"),
+  );
+  assert.deepEqual(JSON.parse(await bandDownload(p)), initial);
+  const chosen = {
+    ...initial.layers[0].score,
+    title: "내가 고른 악기",
+    instrument: "haegeum",
+  };
+  await bandFile(p, "#bandImport", [
+    clip,
+    documentFile("chosen.hum.json", chosen),
+  ]);
+  await bandReady(p, 10, true);
+  const after = JSON.parse(await bandDownload(p));
+  assert.deepEqual(after.layers.slice(0, 8), initial.layers);
+  assert.equal(after.layers[9].patch, "haegeum");
+  assert.ok(
+    ![...initial.layers.map((l) => l.patch), "haegeum"].includes(
+      after.layers[8].patch,
+    ),
+  );
+  await bandFile(p, "#bandImport", [clip, clip, clip]);
+  await p.waitForFunction(() =>
+    document.getElementById("bandNotice").textContent.includes("12개"),
+  );
+  assert.deepEqual(JSON.parse(await bandDownload(p)), after);
+});

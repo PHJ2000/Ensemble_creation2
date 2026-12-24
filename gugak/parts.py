@@ -157,13 +157,16 @@ class Plan:
         }
 
 
-def pick_lead(score):
+def rank_instruments(score):
+    """Rank melodic instruments for this performance, independent of its role."""
     long = sum(n.duration for n in score.notes if n.duration >= 450)
     sustained = long >= 0.48 * sum(n.duration for n in score.notes)
-    candidates = (
-        ("haegeum", "daegeum", "ajaeng", "danso", "piri")
+    bowed_or_wind = ("haegeum", "daegeum", "ajaeng", "danso", "piri")
+    struck_or_plucked = ("gayageum", "yanggeum", "geomungo", "gayageum25")
+    first, rest = (
+        (bowed_or_wind, struck_or_plucked)
         if sustained
-        else ("gayageum", "yanggeum", "geomungo", "gayageum25")
+        else (struck_or_plucked, bowed_or_wind)
     )
 
     def cost(key):
@@ -180,7 +183,7 @@ def pick_lead(score):
             for n in score.notes
         )
 
-    return min(candidates, key=cost), sustained
+    return sorted(first, key=cost) + sorted(rest, key=cost), sustained
 
 
 def recommend(band, raw):
@@ -191,9 +194,12 @@ def recommend(band, raw):
         raise ScoreError("관현악 음원을 설치하거나 국악 편성을 선택하세요.")
     main, *others = band.layers
     score = band.lead
-    key, sustained = pick_lead(score)
-    if not flag(raw.get("chooseLead", False)) or main.locked:
-        key = main.patch
+    ranked, sustained = rank_instruments(score)
+    key = (
+        ranked[0]
+        if flag(raw.get("chooseLead", False)) and not main.locked
+        else main.patch
+    )
     rhythm = choice(raw.get("rhythm", "auto"), ("auto", *RHYTHMS), "장단")
     if rhythm == "auto":
         rhythm = score.rhythm if "rhythm" not in raw else "none"

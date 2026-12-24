@@ -113,12 +113,11 @@ export function drawTracks(room) {
     select.setAttribute("aria-label", title + " 편집");
     select.style.setProperty("--desk", tone[i % tone.length]);
     const instrumentBox = node("div", undefined, "bandName");
-    const badge = button(
-      room.info.roles[p.role] + (p.locked && !p.score ? " · 고정" : ""),
-      edit,
-      "bandBadge",
-    );
-    badge.title = title + " 편집";
+    const label =
+      room.info.roles[p.role] +
+      (p.score?.title ? " · " + p.score.title : p.locked ? " · 고정" : "");
+    const badge = button(label, edit, "bandBadge");
+    badge.title = title + " 편집 · " + label;
     instrumentBox.append(
       instrument(room.info, p, i, (key) => room.instrument(i, key)),
       badge,

@@ -17,6 +17,7 @@ from .catalog import INDEX, RANGES
 from .example import TUNES, example
 from .export import FORMATS, archive, audio, midi, preview, project, stream_tracks
 from .listen import transcribe
+from .parts import rank_instruments
 from .play import perform
 from .score import Score
 from .song import FORMATS as SONG_FORMATS
@@ -98,7 +99,10 @@ def analyse():
     )
     title = text(raw.get("title", "나의 허밍"), 64, "제목") or "나의 허밍"
     score = Score(heard.duration, heard.notes, heard.bpm, title=title)
-    return {"score": score.data(), "clipped": heard.clipped}
+    response = {"score": score.data(), "clipped": heard.clipped}
+    if flag(raw.get("suggest", False)):
+        response["suggestions"] = rank_instruments(score)[0]
+    return response
 
 
 @api.post("/check")
