@@ -105,7 +105,7 @@ def follow(notes, melody, limit):
     return clock
 
 
-def align_percussion(events, pulse, starts):
+def align_percussion(events, pulse, starts, *, follow_until=None):
     """Move already present strokes as a group. Never fill rests or add hits.
 
     Use one continuous correction for all percussion rows, including
@@ -119,7 +119,13 @@ def align_percussion(events, pulse, starts):
         bend = 0
         if pulse:
             beat = (ms - pulse.anchor) / pulse.unit
-            bend = max(-90, min(90, pulse.at(beat) - ms))
+            bend = pulse.at(beat) - ms
+            if follow_until is None:
+                bend = max(-90, min(90, bend))
+            else:
+                # A verified tempo change may accumulate across bars.
+                # Taper late shifts near the end to keep the final rest.
+                bend = min(bend, max(0, follow_until - ms) * 0.5)
         at = ms + bend
         i = bisect_left(starts, at)
         nearest = min(starts[max(0, i - 1) : i + 1], key=lambda t: abs(t - at))

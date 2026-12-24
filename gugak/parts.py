@@ -104,6 +104,7 @@ class Plan:
         alignment = {}
         starts = [e.start for e in source["mirror"]]
         beat_clock = None
+        follow_until = None
         duration = band.lead.duration if band.lead else 0
         for index, layer in enumerate(band.layers):
             score = layer.score or band.lead
@@ -138,7 +139,13 @@ class Plan:
                 if band.blend and RHYTHMS[score.rhythm]:
                     if not score.follow and beat_clock is None:
                         beat_clock = Pulse(score, True)
-                    events = align_percussion(events, beat_clock, starts)
+                        if band.auto_rhythm and beat_clock.supported(
+                            [n.start for n in score.notes]
+                        ):
+                            follow_until = source["mirror"][-1].end
+                    events = align_percussion(
+                        events, beat_clock, starts, follow_until=follow_until
+                    )
             else:
                 events = source[layer.role]
             if events:

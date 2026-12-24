@@ -7,6 +7,7 @@ import struct
 import unittest
 from dataclasses import replace
 from functools import lru_cache
+from itertools import pairwise
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -21,7 +22,7 @@ from gugak.band_export import export, midi, project
 from gugak.band_play import Tracks, foreground_gain, position, preview_keys
 from gugak.example import example
 from gugak.lineup import excerpts
-from gugak.listen import transcribe
+from gugak.listen import tempo, transcribe
 from gugak.parts import Plan, recommend
 from gugak.play import TAIL
 from gugak.pulse import measured
@@ -664,6 +665,53 @@ class Ensemble(unittest.TestCase):
             recommend(Band.from_score(other, blend=True), {}).lead.rhythm, "free"
         )
         self.assertFalse(measured(replace(melody, notes=melody.notes[:3])))
+
+    def test_one_hum_can_slow_down_without_drifting_away_from_the_drum(self):
+        heard = transcribe(example("wind"))
+
+        # Retime the same take, leaving the endpoints and pitches intact.
+        def warp(t):
+            return round(t + t * 0.06 * (1 - t / heard.duration))
+
+        notes = [
+            replace(
+                n,
+                start=warp(n.start),
+                duration=warp(n.start + n.duration) - warp(n.start),
+            )
+            for n in heard.notes
+        ]
+        score = Score(heard.duration, notes, tempo(notes))
+        band = Band.from_score(score, blend=True)
+        pair = replace(band, layers=(*band.layers, Layer("janggu", "empty")))
+        auto = recommend(pair, {"fill": [1], "rhythm": "auto"})
+        self.assertEqual(auto.lead.rhythm, "gutgeori")
+        clean, original = Plan.make(replace(auto, blend=False)).parts
+        lead, aligned = Plan.make(auto).parts
+        self.assertEqual(lead, clean)
+        self.assertEqual(
+            [replace(x, start=y.start) for x, y in zip(original, aligned, strict=True)],
+            aligned,
+        )
+        self.assertTrue(all(a.start < b.start for a, b in pairwise(aligned)))
+        self.assertLess(aligned[-1].start, lead[-1].end)
+
+        def gap(drums):
+            return np.median([min(abs(d.start - n.start) for d in drums) for n in lead])
+
+        self.assertLess(gap(aligned), 12)
+        self.assertGreater(
+            gap(Plan.make(replace(auto, auto_rhythm=False)).parts[1]), 50
+        )
+
+        # A long but irregular set of attacks cannot justify a moving grid.
+        rng = np.random.default_rng(515)
+        starts = np.cumsum(rng.integers(170, 860, len(notes)))
+        loose = [
+            replace(n, start=int(t), duration=130)
+            for n, t in zip(notes, starts, strict=True)
+        ]
+        self.assertFalse(measured(Score(loose[-1].start + 360, loose, tempo(loose))))
 
     def test_follow_removes_global_drift_without_flattening_or_overwriting_the_take(
         self,

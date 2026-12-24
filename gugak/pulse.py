@@ -24,7 +24,12 @@ def measured(score):
     phase = abs(np.exp(beats * (2j * np.pi)).mean())
     gaps = np.diff(beats)
     intervals = np.mean(np.abs(gaps - np.rint(gaps)) <= 0.22)
-    return bool(phase >= 0.5 and intervals >= 0.6)
+    if phase >= 0.5 and intervals >= 0.6:
+        return True
+    # A small gradual acceleration can cancel the phase over a long take
+    # while nearby beats remain regular. Require evidence for that tempo
+    # both before and after fitting, including actual unsplit beats.
+    return len(times) >= 12 and Pulse(score, True).supported(times)
 
 
 def deviations(notes, anchor, pulse, duration):
@@ -97,6 +102,26 @@ class Pulse:
             else (0.0,)
         )
         self.grid = [self.at(i) for i in range(len(self.offsets))]
+
+    def supported(self, times):
+        """Check that attacks identify a common beat across a long take."""
+        if len(times) < 12 or times[-1] - times[0] < 8 * self.unit:
+            return False
+        beats = (np.asarray(times) - self.anchor) / self.unit
+        gaps = np.diff(beats) * 3
+        near = np.mean(np.abs(gaps - np.rint(gaps)) < 0.33)
+        if near < 0.83 and abs(np.exp(beats * (2j * np.pi)).mean()) < 0.45:
+            return False
+        # A grid can fit scattered thirds by chance. Check distinct strong
+        # beats across the phrase, not just a densely ornamented passage.
+        strikes = np.asarray([self.nearest(t, 1) for t in times])
+        error = np.abs(strikes - times) / self.unit
+        strong = np.unique(strikes[error < 0.086])
+        return bool(
+            len(strong) >= 0.55 * len(times)
+            and strong[-1] - strong[0] >= 0.7 * (times[-1] - times[0])
+            and np.median(error) < 0.052
+        )
 
     def at(self, beat):
         whole = math.floor(beat)
