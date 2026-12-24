@@ -16,7 +16,6 @@ export async function listen(input, title, detection, signal) {
     "listen",
     { audio: input.audio, title, ...detection },
     signal,
-    3,
   );
   if (input.instrument) answer.score.instrument = input.instrument;
   return { ...answer, input };
@@ -60,7 +59,7 @@ export async function readTake(file, settings, signal) {
 export async function reopen(project, signal) {
   const { recordings, ...band } = project;
   if (JSON.stringify(band).length > 2 * 1024 * 1024) throw Error("size");
-  const data = await parse("band/check", { band }, signal, 3);
+  const data = await parse("band/check", { band }, signal);
   const inputs = [];
   if (recordings === undefined) return { data, inputs };
   const layers = data.band.layers;

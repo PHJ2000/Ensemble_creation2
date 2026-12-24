@@ -480,13 +480,13 @@ test("selecting an instrument after listening to the hum plays it, even when the
   await p.click("[data-listen=hum]");
   let tries = 0;
   await p.route("**/api/hum/play", (route) =>
-    ++tries === 1
+    ++tries <= 4
       ? route.fulfill({ status: 429, json: { error: "occupied" } })
       : route.continue(),
   );
   await p.click("[data-patch=danso]");
   await waitForTake(p);
-  assert.equal(tries, 2);
+  assert.equal(tries, 5);
   assert.equal(
     await p.getAttribute("[data-listen=music]", "aria-pressed"),
     "true",

@@ -16,6 +16,7 @@ import {
 } from "../web/hum-edit.js";
 import { clamp, pitchName, noteName, time } from "../web/music-display.js";
 import { Preview } from "../web/hum-player.js";
+import { request } from "../web/hum-api.js";
 import { RenderJob } from "../web/studio-render.js";
 import { withLevel, defaultMix } from "../web/studio-mixer.js";
 import {
@@ -189,6 +190,56 @@ test("changing instruments ignores old bytes, canceled errors, and pending timer
   lost.finish("forgotten");
   await setImmediate();
   assert.deepEqual(results, ["last"]);
+});
+
+test("a busy renderer retries only the current preview, using the original request body", async (t) => {
+  const delays = [],
+    bodies = [];
+  const input = { title: "처음" };
+  t.mock.method(globalThis, "setTimeout", (resume, ms) => {
+    delays.push(ms);
+    input.title = "바꿈";
+    queueMicrotask(resume);
+  });
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    bodies.push(options.body);
+    return { ok: false, status: 429, json: async () => ({ error: "busy" }) };
+  });
+  await assert.rejects(request("band/play", input), /busy/);
+  assert.equal(bodies.length, 11);
+  assert.equal(
+    delays.reduce((a, b) => a + b, 0),
+    5500,
+  );
+  assert.deepEqual([...new Set(bodies)], [JSON.stringify({ title: "처음" })]);
+  for (const path of [
+    "band/pack",
+    "band/mid",
+    "band/project",
+    "file/wav",
+    "song/pack",
+  ]) {
+    const n = bodies.length;
+    await assert.rejects(request(path, input), /busy/);
+    assert.equal(bodies.length, n + 1);
+  }
+});
+
+test("an abandoned preview never wakes up and issues a stale request", async (t) => {
+  const abort = new AbortController();
+  let sent = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    sent++;
+    return { ok: false, status: 429, json: async () => ({ error: "busy" }) };
+  });
+  t.mock.method(globalThis, "setTimeout", (resume) => {
+    abort.abort();
+    queueMicrotask(resume);
+  });
+  await assert.rejects(request("play", {}, abort.signal), {
+    name: "AbortError",
+  });
+  assert.equal(sent, 1);
 });
 
 test("failure of the current preview is reported and a retry still works", async () => {

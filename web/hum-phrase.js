@@ -152,7 +152,6 @@ export class PhraseEditor {
         "listen",
         { audio: input.audio, ...this.settings },
         session.signal,
-        3,
       );
       if (!this.active(session)) return;
       this.take = result.score.notes;
@@ -221,7 +220,7 @@ export class PhraseEditor {
     this.status("국악기 연주를 준비하고 있어요.");
     try {
       this.player.open();
-      const res = await request("play", { score: trial }, controller.signal, 3);
+      const res = await request("play", { score: trial }, controller.signal);
       const bytes = await res.arrayBuffer();
       if (controller.signal.aborted || !this.dialog.open) return;
       const info = this.player.load(bytes, null, trial.mix);

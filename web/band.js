@@ -334,7 +334,6 @@ export class BandRoom {
       "band/recommend",
       { score: take.score, chooseLead },
       signal,
-      3,
     ).then((data) => this.accept(data, [take.input], signal, { fresh: true }));
   }
   load(project) {
@@ -345,7 +344,7 @@ export class BandRoom {
     });
   }
   async commit(band, inputs, index, signal) {
-    const data = await parse("band/check", { band }, signal, 3);
+    const data = await parse("band/check", { band }, signal);
     await this.accept(data, inputs, signal, { index });
   }
   apply(band, inputs = this.state.inputs, index = this.index) {
@@ -420,7 +419,6 @@ export class BandRoom {
           lineup,
         },
         signal,
-        3,
       );
       signal.throwIfAborted();
       this.rhythmChoice = null;
@@ -533,7 +531,7 @@ export class BandRoom {
         await this.replace(takes[0], this.index, signal);
       else {
         const { band, inputs } = addTakes(fresh ? null : this.state, takes);
-        const answer = await parse("band/check", { band }, signal, 3);
+        const answer = await parse("band/check", { band }, signal);
         await this.accept(answer, inputs, signal, { fresh, index: initial });
         if (fresh)
           this.notice.show(
@@ -644,7 +642,6 @@ export class BandRoom {
             "band/play",
             { band, previous: [...this.buffers.keys()] },
             signal,
-            3,
           )
         ).arrayBuffer(),
       (data) => {

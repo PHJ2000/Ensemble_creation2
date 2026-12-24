@@ -252,12 +252,7 @@ export class SongEditor {
   }
 
   async check(sections, signal) {
-    const info = await parse(
-      "song/check",
-      { ...this.state, sections },
-      signal,
-      3,
-    );
+    const info = await parse("song/check", { ...this.state, sections }, signal);
     if (signal.aborted) return;
     this.credits.set(info.song.sections, info.credit);
     this.change(info.song);
@@ -272,7 +267,6 @@ export class SongEditor {
           "listen",
           { audio: input.audio, title },
           signal,
-          3,
         );
         arrangeExample(score, key);
         scores.push(score);
@@ -316,7 +310,6 @@ export class SongEditor {
       "listen",
       { audio: input.audio, title, ...this.detectionSettings() },
       signal,
-      3,
     );
     if (input.instrument) data.score.instrument = input.instrument;
     return data;
@@ -400,7 +393,7 @@ export class SongEditor {
     this.run("구절을 이어서 연주하고 있어요", async (signal) => {
       if (!this.player.rendered) {
         const data = await (
-          await request("song/play", this.state, signal, 3)
+          await request("song/play", this.state, signal)
         ).arrayBuffer();
         signal.throwIfAborted();
         this.player.load(data, null, { lead: 100 });

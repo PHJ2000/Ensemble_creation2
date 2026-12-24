@@ -1,31 +1,38 @@
-export async function request(path, data, signal, retries = 0) {
+// A cancelled band render may still occupy one of the two local render slots.
+// The server returns 429 before starting work. Only retry the latest analysis
+// or preview, never a file export. Keep the request body stable while waiting.
+const previews = new Set([
+  "play",
+  "song/play",
+  "band/play",
+  "song/check",
+  "band/check",
+  "band/recommend",
+  "listen",
+]);
+
+export async function request(path, data, signal) {
   const binary = typeof Blob !== "undefined" && data instanceof Blob;
-  const res = await fetch(
-    "/api/hum/" + path,
-    data
-      ? {
-          method: "POST",
-          headers: binary
-            ? { "X-Sorieum": "1" }
-            : { "X-Sorieum": "1", "Content-Type": "application/json" },
-          body: binary ? data : JSON.stringify(data),
-          signal,
-        }
-      : { signal },
-  );
-  // A rapid succession of patch changes can leave an aborted local render
-  // finishing in the background. Retry just the latest preview, never a save.
-  if (res.status === 429 && retries > 0) {
-    await new Promise((resolve) => setTimeout(resolve, (4 - retries) * 100));
+  const options = data
+    ? {
+        method: "POST",
+        headers: binary
+          ? { "X-Sorieum": "1" }
+          : { "X-Sorieum": "1", "Content-Type": "application/json" },
+        body: binary ? data : JSON.stringify(data),
+        signal,
+      }
+    : { signal };
+  // 100 + 200 + ... + 1000 ms is a bounded 5.5-second wait even on a slow host.
+  for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
-    return request(path, data, signal, retries - 1);
-  }
-  if (!res.ok) {
+    const res = await fetch("/api/hum/" + path, options);
+    if (res.ok) return res;
     const message = await res.json().catch(() => ({}));
-    const error = message?.error || "요청을 처리하지 못했어요.";
-    throw Error(error);
+    if (res.status !== 429 || !previews.has(path) || attempt >= 10)
+      throw Error(message?.error || "요청을 처리하지 못했어요.");
+    await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 100));
   }
-  return res;
 }
 
 export const tunes = {

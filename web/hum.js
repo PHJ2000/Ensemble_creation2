@@ -345,7 +345,7 @@ function previewError(error) {
   fail(error);
 }
 async function renderPreview(signal) {
-  const response = await request("play", { score }, signal, 3);
+  const response = await request("play", { score }, signal);
   return response.arrayBuffer();
 }
 function rebuild(immediate = false) {
