@@ -657,7 +657,13 @@ test("pasted invisible title characters cannot spoil a recoverable studio draft"
   );
   await p.fill("#title", "밤\u200b하늘");
   await p.reload();
-  await p.waitForFunction(() => document.title.includes("소리이음"));
+  // The static page title also contains the app's name. Wait for adoption
+  // of the validated tab draft before reading either control.
+  await p.waitForFunction(
+    () =>
+      document.title.endsWith(" · 소리이음") &&
+      !document.getElementById("desk").inert,
+  );
   assert.equal(await p.inputValue("#tempo"), "109");
   assert.equal(await p.inputValue("#title"), "밤하늘");
   assert.equal((await project(p)).title, "밤하늘");
