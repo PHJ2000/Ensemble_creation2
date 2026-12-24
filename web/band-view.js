@@ -220,6 +220,7 @@ export function inspector(room) {
   $("bandPan").value = p.pan;
   $("bandSide").textContent = panLabel(p.pan);
   $("bandListen").hidden = !room.state.inputs[i];
+  $("bandRecordAction").textContent = p.score ? "다시 녹음" : "이 악기 녹음";
   $("bandSource").textContent = p.score?.title || "주선율에 연결됨";
   $("bandDescription").textContent = room.state.meta.tracks[i].length
     ? roleTips[p.role]

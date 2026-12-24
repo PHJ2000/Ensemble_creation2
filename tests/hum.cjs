@@ -1260,6 +1260,27 @@ test("band: one clock, twelve chosen tracks, solo, pan and undo without rerender
   await p.click("#bandPickAdd");
   await bandReady(p, 12, true);
   assert.ok(await p.isDisabled("#bandAdd"));
+  for (const [width, height] of [
+    [945, 800],
+    [1024, 768],
+    [1340, 860],
+  ]) {
+    await p.setViewportSize({ width, height });
+    const fit = await p.evaluate(() => {
+      const list = document.querySelector("#bandTracks");
+      const last = list.lastElementChild.getBoundingClientRect();
+      const board = document.querySelector("#bandDialog");
+      return {
+        width:
+          list.scrollWidth <= list.clientWidth + 1 &&
+          board.scrollWidth <= board.clientWidth + 1,
+        height:
+          list.scrollHeight <= list.clientHeight + 1 &&
+          last.bottom <= board.getBoundingClientRect().bottom,
+      };
+    });
+    assert.deepEqual(fit, { width: true, height: true }, String(width));
+  }
   const count = renders.length;
   await p.click("#bandPlay");
   await p.waitForFunction(
@@ -1345,6 +1366,7 @@ test("band: real play transport and guide with one virtual microphone at a time"
   await bandReady(p, 8, true);
   await p.locator("#bandTracks .bandId").nth(2).click();
   await p.check("#bandGuide");
+  assert.equal(await p.textContent("#bandRecordAction"), "이 악기 녹음");
   await p.click("#bandReplace");
   await p.waitForSelector("#start:enabled");
   await p.click("#start");
@@ -1361,6 +1383,7 @@ test("band: real play transport and guide with one virtual microphone at a time"
   assert.equal(b.layers[2].score.notes[0].pitch, 57);
   assert.equal(b.layers[2].patch, "geomungo");
   assert.equal(b.layers[2].role, "take");
+  assert.equal(await p.textContent("#bandRecordAction"), "다시 녹음");
   assert.ok(
     await p.evaluate(() =>
       window.fake.tracks.every((t) => t.readyState === "ended"),

@@ -885,3 +885,54 @@ body:has(#bandDialog[open]) {
     padding: 0 4px;
   }
 }
+/* At the desktop's 1340 × 860 size, keep all twelve timelines on the
+   same screen. Small touch screens keep the taller stacked controls. */
+@media (min-width: 941px) {
+  #bandDialog:has(#bandTracks li:nth-child(9)) {
+    .bandTop {
+      padding-block: 7px;
+    }
+    #bandBoard {
+      padding-block: 10px;
+    }
+    .bandPlay {
+      padding-block: 6px;
+      margin-block: 8px 10px;
+    }
+    .bandOptions {
+      padding-block: 7px;
+    }
+    #bandTracks {
+      max-height: none;
+    }
+    #bandTracks li {
+      grid-template-columns:
+        32px clamp(187px, 20vw, 290px) minmax(95px, 1fr)
+        clamp(144px, 14vw, 195px);
+      gap: 7px;
+      padding: 2px 9px;
+    }
+    .bandName {
+      display: grid;
+      grid-template-columns: minmax(95px, 0.91fr) minmax(0, 1.09fr);
+      align-items: center;
+    }
+    .bandName select {
+      width: 100%;
+      min-width: 0;
+      font-size: 0.84rem;
+    }
+    .bandBadge {
+      width: 100%;
+      text-align: left;
+      padding: 0 3px 0 6px;
+      min-height: 28px;
+    }
+    .bandChart canvas {
+      height: 30px;
+    }
+    .bandArrange {
+      padding-block: 10px;
+    }
+  }
+}
