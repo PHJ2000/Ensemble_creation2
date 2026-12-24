@@ -111,10 +111,12 @@ function unpack(ctx, data, previous) {
 // A user's original recording, without time alignment or MIDI playback.
 // Reuse one context and limiter with the main player. Only one may play.
 export class ClipPlayer {
-  constructor(player, button, label) {
-    Object.assign(this, { player, button, label });
+  constructor(player, button, label, change) {
+    Object.assign(this, { player, button, label, change });
   }
   reflect(on) {
+    this.change?.(on);
+    if (!this.button) return;
     press(this.button, on);
     this.button.textContent = on ? "듣기 정지" : this.label;
     icon(this.button, on ? "stop" : "play");
@@ -138,13 +140,20 @@ export class ClipPlayer {
     const ctx = this.player.ctx;
     const buffer = ctx.createBuffer(1, samples.length, Sori.rate);
     buffer.copyToChannel(samples, 0);
-    const source = (this.source = ctx.createBufferSource());
+    this.start(buffer);
+  }
+  start(buffer, offset = 0, end = buffer.duration) {
+    this.stop();
+    this.player.pause();
+    this.player.open();
+    const source = (this.source = this.player.ctx.createBufferSource());
     source.buffer = buffer;
     source.connect(this.player.output);
     source.onended = () => {
       if (this.source === source) this.stop();
     };
-    source.start();
+    this.startedAt = this.player.ctx.currentTime - offset;
+    source.start(0, offset, Math.min(end, buffer.duration) - offset);
     this.reflect(true);
   }
 }

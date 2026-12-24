@@ -66,6 +66,84 @@ def wav(data):
 
 
 class Layers(unittest.TestCase):
+    def test_empty_track_is_silent_and_keeps_its_row_before_the_lead(self):
+        item = Layer("haegeum", "take", take("spring"))
+        rows = (Layer("gayageum", "empty"), item, Layer("jing", "empty"))
+        band = Band.parse(Band("미리 녹음하기", rows).data())
+        self.assertIsNone(band.lead)
+        self.assertEqual(band.reference, item.score)
+        self.assertEqual(band.audible, [1])
+        plan = Plan.make(band)
+        self.assertEqual(plan.parts[0], [])
+        self.assertEqual(plan.parts[2], [])
+        self.assertTrue(plan.parts[1])
+        self.assertIn("02 해금".encode(), midi(plan))
+        tracks = Tracks.render(plan)
+        self.assertFalse(np.any(tracks.audio["lead"]))
+        self.assertTrue(np.any(tracks.mix()))
+        self.assertEqual(Band.parse(json.loads(project(band))), band)
+        with self.assertRaises(ScoreError):
+            recommend(band, {})
+
+    def test_empty_slot_cannot_shadow_a_recording_or_mute_the_band(self):
+        band = Band("대기", (Layer("gayageum", "empty"), Layer("janggu", "empty")))
+        for overrides in (
+            {"score": take()},
+            {"solo": True},
+            {"mute": True},
+            {"locked": True},
+            {"offset": 5},
+            {"role": "beat"},
+            {"sync": "first"},
+        ):
+            with self.subTest(overrides):
+                changed = replace(band.layers[1], **overrides)
+                with self.assertRaises(ScoreError):
+                    Band.parse(replace(band, layers=(band.layers[0], changed)).data())
+
+    def test_filling_one_slot_leaves_the_leads_voice_and_rhythm_alone(self):
+        lead = Layer("haegeum", "lead", replace(take(), rhythm="none"))
+        band = Band("기존 주선율", (lead, Layer("piri", "empty")))
+        result = recommend(band, {"fill": [1]})
+        self.assertEqual(result.layers[0], lead)
+        self.assertEqual(Plan.make(result).parts[0], Plan.make(band).parts[0])
+
+    def test_fill_only_user_selected_vacancies_and_keep_every_recorded_part(self):
+        band = independent()
+        rows = (
+            band.layers[0],
+            Layer("janggu", "empty"),
+            band.layers[1],
+            Layer("geomungo", "empty", gain=41, pan=-50),
+            band.layers[2],
+            Layer("geomungo", "empty"),
+            Layer("jing", "empty"),
+        )
+        band = replace(band, layers=rows)
+        result = recommend(band, {"fill": [1, 3, 5]})
+        self.assertEqual([r.patch for r in rows], [r.patch for r in result.layers])
+        for i in [0, 2, 4, 6]:
+            self.assertEqual(result.layers[i], rows[i])
+        self.assertEqual(result.layers[3].gain, 41)
+        self.assertEqual(result.layers[3].pan, -50)
+        self.assertEqual(result.layers[3].role, result.layers[5].role)
+        self.assertEqual(result.layers[1].role, "beat")
+        for invalid in (
+            [],
+            None,
+            True,
+            {},
+            [0],
+            [2],
+            [1, 1],
+            [False],
+            [1, 7],
+            [-1],
+            [[]],
+        ):
+            with self.assertRaises(ScoreError):
+                recommend(band, {"fill": invalid})
+
     def test_recommended_desks_have_distinct_clocks(self):
         plan = Plan.make(arrange())
         self.assertGreaterEqual(len(plan.parts), 5)
@@ -79,6 +157,25 @@ class Layers(unittest.TestCase):
         for i, part in enumerate(plan.parts):
             self.assertEqual({e.bus for e in part}, {bus(i)})
             self.assertEqual({e.patch for e in part}, {plan.band.layers[i].patch})
+
+    def test_toggle_backing_keeps_takes_and_ignores_solo_on_paused_parts(self):
+        band = recommend(independent(), {})
+        rows = list(band.layers)
+        rows[3] = replace(rows[3], solo=True)
+        on = replace(band, layers=tuple(rows))
+        off = replace(on, accompany=False)
+        self.assertEqual(on.audible, [3])
+        self.assertEqual(off.audible, [0, 1, 2])
+        self.assertEqual(Plan.make(on).parts[:3], Plan.make(off).parts[:3])
+        self.assertFalse(any(Plan.make(off).parts[3:]))
+        self.assertTrue(np.any(Tracks.render(Plan.make(off)).mix()))
+        copy = Band.parse(json.loads(project(off)))
+        self.assertEqual(replace(copy, accompany=True), on)
+        legacy = on.data()
+        del legacy["accompany"]
+        self.assertEqual(Band.parse(legacy), on)
+        with self.assertRaises(ScoreError):
+            Band.parse(dict(legacy, accompany=1))
 
     def test_independent_takes_keep_their_notes_and_survive_recommendation(self):
         band = independent()
@@ -327,6 +424,43 @@ class BandAPI(unittest.TestCase):
 
     def post(self, kind, raw, headers=HEAD):
         return self.client.post("/api/hum/band/" + kind, json=raw, headers=headers)
+
+    def test_overdubbing_one_shared_phrase_keeps_the_other_parts_unchanged(self):
+        main = Band.from_score(take())
+        old = replace(
+            main,
+            layers=(
+                *main.layers,
+                *(Layer(key, "share") for key in ("piri", "haegeum", "ajaeng")),
+            ),
+        )
+        before = self.post("check", {"band": old.data()}).json
+        band = before["band"]
+        self.assertEqual(
+            [row["section"] for row in band["layers"][1:]], [[0, 3], [1, 3], [2, 3]]
+        )
+        self.assertTrue(all(before["tracks"]))
+        band["layers"][2].update(role="take", score=take("ripple").data())
+        after = self.post("check", {"band": band}).json
+        self.assertNotIn("section", after["band"]["layers"][2])
+        self.assertNotEqual(after["tracks"][2], before["tracks"][2])
+        saved = json.loads(self.post("project", {"band": after["band"]}).data)
+        reopened = self.post("check", {"band": saved}).json
+        for i in (0, 1, 3):
+            self.assertEqual(before["tracks"][i], reopened["tracks"][i])
+        for invalid in ([0, 0], [2, 2], [1, -1], [1, 12], [], [0, True], "x"):
+            with self.subTest(invalid):
+                saved["layers"][1]["section"] = invalid
+                self.assertEqual(self.post("check", {"band": saved}).status_code, 422)
+
+    def test_blank_project_saves_instruments_without_inventing_sound(self):
+        band = Band("악기 먼저", (Layer("gayageum", "empty"), Layer("jing", "empty")))
+        data = {"band": band.data()}
+        self.assertEqual(self.post("check", data).json["tracks"], [[], []])
+        self.assertEqual(json.loads(self.post("project", data).data), data["band"])
+        for task in ("play", "recommend", "mid", "wav", "pack", "stem", "part"):
+            with self.subTest(task):
+                self.assertEqual(self.post(task, data).status_code, 422)
 
     def test_take_choices_match_single_lead_and_do_not_alter_the_score(self):
         uri = "/api/hum/listen"

@@ -26,6 +26,19 @@ import {
   syllables,
 } from "../web/studio-lyrics.js";
 
+import {
+  clearTake,
+  hasMelody,
+  newSession,
+  protectedTail,
+  putTake,
+  readyToFill,
+  sized,
+  vacant,
+} from "../web/band-seats.js";
+import { levels, promote, update } from "../web/band-state.js";
+import { assigned, moveTo, planFiles } from "../web/band-mapping.js";
+
 test("pitch spelling differs by workspace and timeline edits preserve fractions", () => {
   assert.equal(noteName(61), "도♯4");
   assert.equal(pitchName(61), "C♯4");
@@ -517,4 +530,84 @@ test("a single short note has a bounded margin on both sides", () => {
     ),
     [0, 0.295],
   );
+});
+
+const exampleInput = (title) => ({
+  score: { title, instrument: "gayageum" },
+  input: { id: title },
+});
+
+test("a seated performance can precede the lead and is never cut by a smaller preset", () => {
+  const initial = newSession(12);
+  const input = exampleInput("last");
+  const picked = putTake(initial, 11, input);
+  assert.equal(hasMelody(picked.band), false);
+  assert.deepEqual(readyToFill(picked.band), []);
+  assert.equal(protectedTail(picked.band, 8), true);
+  assert.throws(() => sized(picked.band, 8));
+  const blank = clearTake(picked, 11);
+  assert.deepEqual(blank.inputs, initial.inputs);
+  assert.equal(sized(blank.band, 8).layers.length, 8);
+  assert.strictEqual(picked.inputs.at(-1), input.input);
+  assert.strictEqual(picked.band.layers.at(-1).score, input.score);
+  assert.equal(initial.inputs.at(-1), null);
+  for (const n of [0, 13, 1.5, NaN])
+    assert.throws(() => sized(initial.band, n));
+});
+
+test("the original and its score change places together when a take becomes the lead", () => {
+  const old = putTake(newSession(), 2, exampleInput("third"));
+  const main = promote(old, 2);
+  assert.deepEqual(readyToFill(main.band), [1, 2, 3, 4]);
+  assert.equal(main.band.layers[0].patch, "daegeum");
+  assert.equal(main.band.layers[2].role, "empty");
+  assert.strictEqual(main.inputs[0], old.inputs[2]);
+  assert.equal(main.inputs[2], null);
+  assert.equal(old.band.layers[0].role, "empty");
+  const two = putTake(main, 3, exampleInput("fourth"));
+  const swap = promote(two, 3);
+  assert.equal(swap.band.layers[3].score.title, "third");
+  assert.equal(swap.inputs[3].id, "third");
+  assert.throws(() => clearTake(swap, 0));
+});
+
+test("switching off backing excludes paused solos from playback and import protects locked rows", () => {
+  const { band } = putTake(newSession(), 0, exampleInput("lead"));
+  const backing = update(band, 1, { role: "mirror", solo: true });
+  const both = update(backing, 2, { role: "held", locked: true });
+  assert.deepEqual(vacant(both), [3, 4]);
+  assert.deepEqual(vacant({ ...both, accompany: false }), [1, 3, 4]);
+  assert.equal(levels(both.layers).mix.lead, 0);
+  assert.equal(levels(both.layers, -1, false, false).mix.lead, 96);
+  assert.equal(levels(both.layers, -1, false, false).mix.t1, 0);
+  assert.equal(levels(both.layers, 1).mix.lead, 96);
+  assert.equal(levels(both.layers, -1, true).mix.hum, 72);
+});
+
+test("file assignment is atomic and never aliases the original, the raw inputs or a protected row", () => {
+  const start = putTake(newSession(3), 1, exampleInput("protected"));
+  const takes = [exampleInput("a"), exampleInput("b"), exampleInput("c")];
+  const plan = planFiles(start, takes);
+  assert.deepEqual(plan.destinations, [0, 2, 3]);
+  assert.throws(() => moveTo(plan, 0, 1));
+  assert.throws(() => moveTo(plan, 1, 7));
+  assert.throws(() => moveTo(plan, -1, 0));
+  const swapped = moveTo(plan, 2, 0);
+  assert.deepEqual(swapped.destinations, [3, 2, 0]);
+  assert.deepEqual(plan.destinations, [0, 2, 3]);
+  const result = assigned(swapped, takes, { instruments: {} });
+  assert.deepEqual(
+    result.inputs.map((x) => x.id),
+    ["c", "protected", "b", "a"],
+  );
+  assert.deepEqual(
+    result.band.layers.map((x) => x.score.title),
+    result.inputs.map((x) => x.id),
+  );
+  assert.equal(start.band.layers.length, 3);
+  assert.strictEqual(result.band.layers[1], start.band.layers[1]);
+  assert.throws(() =>
+    assigned({ ...plan, destinations: [0, 0, 3] }, takes, {}),
+  );
+  assert.equal(plan.inputs.filter(Boolean).length, 1);
 });

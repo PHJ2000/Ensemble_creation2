@@ -1,12 +1,23 @@
 import { $, node, button, icon, press } from "./ui.js";
 import { levels, keyOf } from "./band-state.js";
-import { time } from "./music-display.js";
+import { mark } from "./band-art.js";
+import {
+  hasInput,
+  hasMelody,
+  readyToFill,
+  playable,
+  protectedTail,
+  replaceBacking,
+  rowId as number,
+  vacant,
+} from "./band-seats.js";
+import { clamp, time } from "./music-display.js";
 
 const tone = [
   "#006e5c",
-  "#b75535",
+  "#a64628",
   "#38599a",
-  "#967335",
+  "#856124",
   "#6558a0",
   "#32777c",
   "#ad425a",
@@ -16,8 +27,9 @@ const tone = [
   "#396077",
   "#8b5b08",
 ];
-const number = (i) => String(i + 1).padStart(2, "0");
+
 const roleTips = {
+  empty: "이 줄에서 녹음하거나 파일을 넣으면 이 악기로 들을 수 있어요.",
   lead: "이 허밍의 음역과 호흡을 바탕으로 다른 악기가 따라와요.",
   take: "따로 넣은 허밍이에요. 다시 편성해도 유지돼요.",
   mirror: "주선율의 음표와 시간을 그대로 따라가요.",
@@ -35,10 +47,11 @@ export function choices(info, lead) {
     if (lead && item.drum) continue;
     list.push([key, item, item.group + (item.drum ? " · 타악" : " · 선율")]);
   }
-  return list;
+  const group = (item) => (item.group === "국악" ? 0 : 2) + Number(item.drum);
+  return list.sort((a, b) => group(a[1]) - group(b[1]));
 }
 
-function instrument(info, layer, index, change) {
+export function instrument(info, layer, index, change) {
   const select = node("select");
   select.setAttribute("aria-label", number(index) + "번 악기");
   const groups = new Map();
@@ -65,7 +78,7 @@ function chart(canvas, events, length, i, drum) {
   const ctx = canvas.getContext("2d");
   const { width: w, height: h } = canvas;
   const x = (ms) => (ms * w) / length;
-  ctx.fillStyle = "#dce6e1";
+  ctx.fillStyle = "#18353317";
   for (let j = 1; j < length / 1000; j++)
     ctx.fillRect(x(j * 1000), 0, j % 5 === 0 ? 3 : 1, h);
   if (!events.length) {
@@ -93,44 +106,136 @@ function chart(canvas, events, length, i, drum) {
   ctx.globalAlpha = 1;
 }
 
-export function drawTracks(room) {
+export function drawHeader(room) {
   const { band, meta } = room.state;
-  const root = $("bandTracks");
-  const fragment = document.createDocumentFragment();
-  band.layers.forEach((p, i) => {
-    const item = node("li");
-    const name = room.info.instruments[p.patch];
-    const id = number(i);
-    const title = id + " " + name.name;
-    const edit = () => {
-      room.select(i);
-      if (matchMedia("(max-width: 940px)").matches) {
-        $("bandDetail").focus({ preventScroll: true });
-        $("bandDetail").scrollIntoView({ block: "start" });
-      }
-    };
-    const select = button(id, edit, "bandId");
-    select.setAttribute("aria-label", title + " 편집");
-    select.style.setProperty("--desk", tone[i % tone.length]);
-    const instrumentBox = node("div", undefined, "bandName");
-    const label =
-      room.info.roles[p.role] +
-      (p.score?.title ? " · " + p.score.title : p.locked ? " · 고정" : "");
-    const badge = button(label, edit, "bandBadge");
-    badge.title = title + " 편집 · " + label;
-    instrumentBox.append(
-      instrument(room.info, p, i, (key) => room.instrument(i, key)),
-      badge,
+  const active = hasInput(band),
+    lead = hasMelody(band);
+  const dense = band.layers.length > 8;
+  room.dialog.classList.toggle("populated", active);
+  room.dialog.classList.toggle("dense", dense);
+  $("bandWelcome").hidden = active;
+  $("bandSave").hidden = false;
+  document.querySelector(".bandPlay").hidden = !active;
+  document.querySelector(".bandDelivery").hidden = !active;
+  document.querySelector(".bandFoot").hidden = !active;
+  document.querySelector(".bandArrange").hidden = !lead;
+  $("bandRecommend").lastChild.textContent = room.auto
+    ? "다시 편성"
+    : "반주 켜고 편성";
+  document.querySelector(".bandExamples").hidden = active;
+  $("bandImport").hidden = !active;
+  $("bandImport").lastChild.textContent = replaceBacking(band)
+    ? "반주에 파일 넣기"
+    : "여러 파일 넣기";
+  $("bandMixReset").hidden = !active;
+  $("bandGuideToggle").hidden = !active || band.layers.length < 2;
+  const count = band.layers.length;
+  const all = meta.tracks.filter((t) => t.length).length;
+  const recordings = band.layers.filter((p) => p.score).length;
+  const empty = band.layers.filter((p) => p.role === "empty").length;
+  const backing = count - recordings - empty;
+  $("bandCount").textContent = active
+    ? "허밍 " +
+      recordings +
+      "개 · " +
+      (room.auto ? "반주 " + backing + "개" : "개별 연주")
+    : count + " / " + room.info.limit + " 트랙";
+  const stats = ["허밍 " + recordings + "개"];
+  if (backing) stats.push((room.auto ? "반주 " : "반주 끔 ") + backing + "개");
+  if (empty) stats.push("빈 줄 " + empty + "개");
+  stats.push(all + "개 악기 연주");
+  $("bandStats").textContent = active
+    ? stats.join(" · ")
+    : count + "개 악기 선택 · 최대 " + room.info.limit + "트랙";
+  $("bandLineup").lastChild.textContent = active
+    ? "반주 악기 고르기"
+    : "직접 고르기";
+  $("bandLineup").hidden = active && (!lead || !room.auto);
+  for (const el of $("bandSizes").children) {
+    const n = +el.dataset.size;
+    press(el, n === count);
+    el.disabled = protectedTail(band, n);
+    el.title = el.disabled
+      ? "연주가 있는 트랙을 먼저 비워 주세요."
+      : n + "개 악기로 바꾸기";
+  }
+  const ruler = $("bandRuler");
+  ruler.replaceChildren();
+  if (!active) ruler.textContent = "허밍 파일 놓기";
+  else {
+    const duration = (meta.duration + 1650) / 1000;
+    for (let i = 0; i < 5; i++) {
+      const t = (i * duration) / 4;
+      ruler.append(node("span", t.toFixed(i ? 1 : 0) + "초"));
+    }
+  }
+}
+
+export function updateMode(room) {
+  const { band } = room.state;
+  const lead = hasMelody(band);
+  const linked = band.layers.filter((p) => !p.score && p.role !== "empty");
+  press($("bandAuto"), room.auto);
+  press($("bandSeparate"), !room.auto);
+  $("bandFill").hidden = !room.auto || !readyToFill(band).length;
+  let description;
+  if (!lead && room.auto)
+    description = "1번에 주선율을 넣으면 빈 줄에만 반주를 채워요.";
+  else if (!room.auto)
+    description = linked.length
+      ? "반주를 껐어요. 직접 넣은 허밍만 들려요. 자동 반주를 누르면 다시 켜져요."
+      : "녹음하거나 파일을 넣은 악기만 연주해요. 어느 줄부터 시작해도 돼요.";
+  else if (linked.length)
+    description = "반주에 다른 허밍을 넣으면 그 악기만 바뀌어요.";
+  else description = "악기를 추가하면 1번 주선율에 맞춰 연주해요.";
+  $("bandModeInfo").textContent = description;
+}
+
+function control(label, description, action, cls, svg) {
+  const b = button(label, action, cls);
+  if (svg) icon(b, svg);
+  b.setAttribute("aria-label", description);
+  b.title = description;
+  return b;
+}
+
+function origin(room, p, i) {
+  const linked = p.role !== "empty" && !p.score;
+  if (!i) return ["main", "주선율"];
+  if (p.score) return ["take", "개별 허밍"];
+  if (linked)
+    return room.auto
+      ? ["auto", "반주 · " + room.info.roles[p.role]]
+      : ["wait", "반주 꺼짐"];
+  return [
+    "wait",
+    room.auto && !hasMelody(room.state.band) ? "반주 대기" : "빈 트랙",
+  ];
+}
+
+function timeline(room, p, i, info, title) {
+  const events = room.state.meta.tracks[i];
+  if (p.role === "empty" || (!room.auto && !p.score)) {
+    const message = !i
+      ? "주선율 파일 놓기"
+      : info.drum
+        ? "허밍의 박자로 연주"
+        : "이 악기에 파일 놓기";
+    const add = control(
+      message,
+      title + " " + message + " · 허밍 파일 선택",
+      () => room.rowAction(i, "file"),
+      "dropSpace",
+      "folder",
     );
-    const line = node("button", undefined, "bandChart");
-    line.setAttribute("aria-label", title + " 시간 위치 선택");
-    const canvas = node("canvas");
-    canvas.width = 1050;
-    canvas.height = 90;
-    chart(canvas, meta.tracks[i], meta.duration + 1650, i, name.drum);
-    line.append(canvas, node("i"));
-    line.title = title + " · " + meta.tracks[i].length + "음";
-    line.onclick = (event) => {
+    return add;
+  }
+  const line = control(
+    "",
+    title + " 시간 위치 선택",
+    (event) => {
+      room.single.stop();
+      room.clip.stop();
       room.select(i);
       if (!event.detail || !room.player.rendered) return;
       const rect = line.getBoundingClientRect();
@@ -138,62 +243,247 @@ export function drawTracks(room) {
         Math.max(0, (event.clientX - rect.left) / rect.width) *
           room.player.length,
       );
-    };
-    const strip = node("div", undefined, "bandStrip");
-    for (const [key, symbol, label] of [
-      ["mute", "M", "음소거"],
-      ["solo", "S", "단독 재생"],
-    ]) {
-      const b = button(symbol, () => room.toggle(i, key), "bandSwitch");
-      b.dataset.key = key;
-      b.title = title + " " + label;
-      b.setAttribute("aria-label", b.title);
-      strip.append(b);
+    },
+    "bandChart",
+  );
+  const canvas = node("canvas");
+  canvas.width = 1050;
+  canvas.height = 90;
+  chart(canvas, events, room.state.meta.duration + 1650, i, info.drum);
+  line.append(canvas, node("i"));
+  line.title = title + " · " + events.length + "음";
+  if (!events.length) {
+    const message = node(
+      "span",
+      "이 구간은 쉼 · 허밍을 넣어 보세요",
+      "restLabel",
+    );
+    line.append(message);
+    line.setAttribute("aria-label", title + " " + message.textContent);
+  }
+  return line;
+}
+
+function mixControls(room, p, i, title) {
+  const sound = !!room.state.meta.tracks[i].length;
+  const strip = node("div", undefined, "bandStrip");
+  const listen = control(
+    "듣기",
+    title + " 악기만 듣기",
+    () => room.rowAction(i, "listen"),
+    "listenOne",
+    "play",
+  );
+  listen.title = title + " 한 악기만 처음부터 들어요. 합주 설정은 그대로예요.";
+  listen.dataset.action = "listen";
+  press(listen, false);
+  strip.append(listen);
+  for (const [key, symbol, label] of [
+    ["mute", "음소거", "음소거"],
+    ["solo", "단독", "단독 재생"],
+  ]) {
+    const b = control(
+      symbol,
+      title + " " + label,
+      () => room.toggle(i, key),
+      "bandSwitch",
+    );
+    b.title =
+      key === "solo"
+        ? "‘단독’을 켠 악기만 합주에서 연주해요."
+        : "합주에서 이 악기를 끄거나 켜요.";
+    b.dataset.key = key;
+    b.disabled = !sound;
+    strip.append(b);
+  }
+  const level = node("input");
+  level.type = "range";
+  level.min = 0;
+  level.max = 120;
+  level.value = p.gain;
+  level.disabled = !sound;
+  level.setAttribute("aria-label", title + " 음량");
+  level.oninput = () => room.fader(i, "gain", +level.value);
+  level.onchange = () => room.finishFader();
+  strip.append(level, node("output", String(p.gain)));
+  return strip;
+}
+
+export function drawTracks(room) {
+  const { band, inputs } = room.state;
+  const active = hasInput(band);
+  const root = $("bandTracks");
+  // Park the single shared editor outside the list while rebuilding rows.
+  if (root.contains($("bandDetail")))
+    document.querySelector(".bandWorkspace").append($("bandDetail"));
+  const fragment = document.createDocumentFragment();
+  band.layers.forEach((p, i) => {
+    const item = node("li");
+    const info = room.info.instruments[p.patch],
+      id = number(i);
+    const title = id + " " + info.name;
+    const [role, label] = origin(room, p, i);
+    item.dataset.index = i;
+    item.dataset.source = role;
+    item.style.setProperty("--desk", tone[i % tone.length]);
+    const edit = () => room.showSettings(!room.details || room.index !== i, i);
+    const name = node("div", undefined, "bandName");
+    const numberButton = control(id, title + " 편집", edit, "bandId");
+    const art = node("span", undefined, "patchArt");
+    art.append(mark(p.patch, info.drum));
+    const patch = instrument(room.info, p, i, (key) => room.instrument(i, key));
+    patch.title = title + " · 악기 바꾸기";
+    name.append(numberButton, art, patch);
+    const badge = control("", title + " " + label + " 설정", edit, "bandBadge");
+    badge.append(node("b", label));
+    if (p.score) {
+      const subtitle = p.score.title || "내 허밍";
+      badge.append(node("span", subtitle));
+      badge.title = title + " · " + label + " · " + subtitle;
+      badge.removeAttribute("aria-label");
+      badge.setAttribute("aria-description", title + " 트랙 설정");
     }
-    const gain = node("input");
-    gain.type = "range";
-    gain.min = 0;
-    gain.max = 120;
-    gain.value = p.gain;
-    gain.setAttribute("aria-label", title + " 음량");
-    gain.oninput = () => room.fader(i, "gain", +gain.value);
-    gain.onchange = () => room.finishFader();
-    strip.append(gain, node("output", String(p.gain)));
-    item.append(select, instrumentBox, line, strip);
-    item.addEventListener("click", () => {
-      if (room.state === null) return;
-      room.select(i);
-    });
+    const actions = node("div", undefined, "takeActions");
+    for (const [action, iconName, text, hint] of [
+      [
+        "record",
+        "mic",
+        p.score ? "재녹음" : "녹음",
+        p.score ? "허밍 재녹음" : "허밍 녹음",
+      ],
+      ["file", "folder", "파일", p.score ? "허밍 파일 교체" : "허밍 파일 넣기"],
+    ]) {
+      const b = control(
+        text,
+        title + " " + hint,
+        () => room.rowAction(i, action),
+        "row" + iconName,
+        iconName,
+      );
+      b.dataset.action = action;
+      if (!i && action === "record") b.id = "bandRecord";
+      actions.append(b);
+    }
+    if (active && inputs[i]) {
+      const raw = control(
+        "원음",
+        title + " 허밍 원음 듣기",
+        () => room.rowAction(i, "raw"),
+        "hearRaw",
+        "wave",
+      );
+      raw.dataset.action = "raw";
+      press(raw, false);
+      actions.append(raw);
+    }
+    const settings = control(
+      "설정",
+      title + " 트랙 설정",
+      edit,
+      "trackSettings",
+      "mix",
+    );
+    settings.setAttribute("aria-controls", "bandDetail");
+    item.append(name, badge, actions, timeline(room, p, i, info, title));
+    if (active) item.append(mixControls(room, p, i, title));
+    item.append(settings);
     fragment.append(item);
   });
   root.replaceChildren(fragment);
 }
 
+export function reflectAudition(room, kind) {
+  cancelAnimationFrame(room.clipFrame);
+  const rows = $("bandTracks");
+  for (const row of rows.querySelectorAll(".audition")) {
+    row.classList.remove("audition");
+    row.style.removeProperty("--clipAt");
+  }
+  if (kind === "listen") {
+    const row = rows.children[room.index];
+    row.classList.add("audition");
+    const tick = () => {
+      if (!room.single.source) return;
+      const at = room.player.ctx.currentTime - room.single.startedAt;
+      row.style.setProperty(
+        "--clipAt",
+        clamp(at / room.player.length, 0, 1) * 100 + "%",
+      );
+      room.clipFrame = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  for (const b of $("bandTracks").querySelectorAll(".listenOne,.hearRaw")) {
+    const on =
+      kind === b.dataset.action &&
+      +b.closest("li").dataset.index === room.index;
+    press(b, on);
+    b.dataset.idle ??= b.getAttribute("aria-label");
+    b.setAttribute("aria-label", b.dataset.idle + (on ? " 정지" : ""));
+    b.textContent = on
+      ? "정지"
+      : b.dataset.action === "listen"
+        ? "듣기"
+        : "원음";
+    icon(b, on ? "stop" : b.dataset.action === "listen" ? "play" : "wave");
+  }
+}
+
 export function reflectTracks(room) {
-  const { layers } = room.state.band;
-  const { mix } = levels(layers);
+  const { band, meta } = room.state;
+  const { layers } = band;
+  const { mix } = levels(layers, -1, false, room.auto);
   const rows = [...$("bandTracks").children];
   rows.forEach((row, i) => {
     const p = layers[i];
-    row.classList.toggle(
-      "silent",
-      !mix[keyOf(i)] || !room.state.meta.tracks[i].length,
-    );
+    const sound = !!meta.tracks[i].length;
+    row.classList.toggle("silent", !mix[keyOf(i)] || !sound);
     row.classList.toggle("chosen", i === room.index);
+    row
+      .querySelector(".trackSettings")
+      .setAttribute("aria-expanded", String(room.details && i === room.index));
     press(row.querySelector(".bandId"), i === room.index);
-    for (const b of row.querySelectorAll("[data-key]"))
+    const strip = row.querySelector(".bandStrip");
+    if (!strip) return;
+    for (const b of strip.querySelectorAll("[data-key]"))
       press(b, p[b.dataset.key]);
-    row.querySelector("output").textContent = p.gain;
-    row.querySelector('input[type="range"]').value = p.gain;
+    strip.querySelector(".listenOne").disabled = !room.ready || !sound;
+    strip.querySelector("output").textContent = p.gain;
+    strip.querySelector("input").value = p.gain;
   });
   $("bandLineup").disabled =
     layers.filter((p) => p.locked || p.score).length >= room.info.limit;
-  $("bandCount").textContent =
-    layers.length + " / " + room.info.limit + " 트랙";
-  $("bandAdd").disabled =
-    $("bandImport").disabled =
-    $("bandDuplicate").disabled =
-      layers.length >= room.info.limit;
+  $("bandAdd").disabled = $("bandDuplicate").disabled =
+    layers.length >= room.info.limit;
+  $("bandImport").disabled =
+    layers.length >= room.info.limit && !vacant(band).length;
+  $("bandImport").title = $("bandImport").disabled
+    ? "모든 줄에 허밍이 있거나 고정되어 있어요. 원하는 줄의 파일 버튼을 누르세요."
+    : replaceBacking(band)
+      ? "바꿀 반주를 선택한 후 적용해요. 이미 넣은 허밍은 유지해요."
+      : "여러 허밍을 한꺼번에 배정해요.";
+  $("bandGuideToggle").disabled = !room.ready;
+  $("bandGuideToggle").title = room.ready
+    ? "녹음할 때 다른 악기 연주를 함께 들어요. 이어폰을 사용하세요."
+    : "악기 연주가 준비되면 사용할 수 있어요.";
+  $("bandMixReset").disabled = !layers.some((p) => p.solo || p.mute);
+}
+
+export function showDetail(room) {
+  const panel = $("bandDetail");
+  const row = $("bandTracks").children[room.index];
+  panel.hidden = !room.details;
+  if (room.details && row && panel.parentElement !== row) row.append(panel);
+  for (const b of $("bandTracks").querySelectorAll(".trackSettings"))
+    b.setAttribute("aria-expanded", String(room.details && row.contains(b)));
+}
+export function focusSettings(room, open) {
+  const row = $("bandTracks").children[room.index];
+  const el = open ? $("bandDetail") : row.querySelector(".trackSettings");
+  el.focus({ preventScroll: true });
+  const rect = el.getBoundingClientRect();
+  if (rect.bottom > innerHeight - 15 || rect.top < 0)
+    el.scrollIntoView({ block: open ? "center" : "nearest" });
 }
 
 export function inspector(room) {
@@ -202,39 +492,57 @@ export function inspector(room) {
   const p = layers[i],
     item = room.info.instruments[p.patch];
   const take = p.role === "take";
+  const filled = p.role !== "empty";
+  const lead = hasMelody(room.state.band);
+  $("bandErase").disabled = !i || !filled;
+  $("bandRelink").disabled = !room.auto || !i || !lead || (filled && !take);
+  $("bandTiming").hidden = !i || !filled;
+  $("bandCurrent").hidden = !room.current();
+  $("bandGuideLabel").hidden = !playable(room.state) || layers.length < 2;
+  $("bandEdit").hidden = !p.score;
+  $("bandMain").hidden = !take || item.drum;
+  $("bandProtection").hidden = take || !filled;
+  $("bandDetail").classList.toggle("noTake", !filled);
+  showDetail(room);
   $("bandSelected").textContent = number(i) + "  " + item.name;
   $("bandRole").replaceChildren();
   for (const [role, label] of Object.entries(room.info.roles)) {
     if (
-      p.score
+      p.score || !filled
         ? role !== p.role
-        : ["take", "lead"].includes(role) || (role === "beat" && !item.drum)
+        : ["take", "lead", "empty"].includes(role) ||
+          (role === "beat" && !item.drum)
     )
       continue;
     $("bandRole").add(new Option(label, role));
   }
   $("bandRole").value = p.role;
-  $("bandRole").disabled = !!p.score;
-  $("bandProtection").hidden = take;
+  $("bandRole").disabled = !!p.score || !filled;
+
   $("bandLock").checked = p.locked;
   $("bandPan").value = p.pan;
   $("bandSide").textContent = panLabel(p.pan);
   $("bandListen").hidden = !room.state.inputs[i];
   $("bandRecordAction").textContent = p.score ? "다시 녹음" : "이 악기 녹음";
-  $("bandSource").textContent = p.score?.title || "주선율에 연결됨";
-  $("bandDescription").textContent = room.state.meta.tracks[i].length
-    ? roleTips[p.role]
-    : "여기서는 쉬고 있어요. 역할이나 장단을 바꾸거나 다른 허밍을 넣으세요.";
+  $("bandSource").textContent =
+    p.score?.title || (filled ? "주선율에 연결됨" : "아직 허밍이 없어요");
+  $("bandSwap").lastChild.textContent = filled ? "파일 교체" : "파일 넣기";
+  $("bandDescription").textContent =
+    !room.auto && !p.score && filled
+      ? "자동 반주를 누르면 이 역할로 다시 연주해요."
+      : !filled || room.state.meta.tracks[i].length
+        ? roleTips[p.role]
+        : "여기서는 쉬고 있어요. 역할이나 장단을 바꾸거나 다른 허밍을 넣으세요.";
   $("bandMain").disabled = !take || item.drum;
   $("bandRemove").disabled = !i;
   $("bandEdit").disabled = !p.score;
   $("bandCurrent").disabled = !room.current();
-  $("bandTiming").hidden = !i;
-  $("bandSync").disabled = !take;
+
+  $("bandSync").disabled = !take || !lead;
   $("bandSync").value = p.sync;
   $("bandOffset").value = p.offset;
-  $("bandGuideLabel").hidden = layers.length === 1;
-  $("bandGuide").disabled = !room.player.rendered;
+
+  $("bandGuide").disabled = !room.ready;
   $("bandGuideHint").hidden = !$("bandGuide").checked;
   $("bandSavePart").disabled = $("bandSaveStem").disabled =
     !room.state.meta.tracks[i].length;
@@ -251,8 +559,12 @@ export function paintTime(room, sec, playing) {
   const pos = room.player?.length || 0;
   if (room.playing !== playing) {
     room.playing = playing;
+    if (playing && !room.mic.dialog.open) room.lesson?.playing();
     const el = $("bandPlay");
-    el.setAttribute("aria-label", (el.title = playing ? "일시정지" : "재생"));
+    el.title = playing ? "일시정지" : "재생";
+    const label = playing ? "일시정지" : "합주 재생";
+    $("bandPlayLabel").textContent = label;
+    el.setAttribute("aria-label", label);
     icon(el, playing ? "pause" : "play");
   }
   $("bandClock").textContent = time(sec);

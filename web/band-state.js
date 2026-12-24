@@ -3,12 +3,14 @@
 export const BAND_VERSION = "sorieum-band-1";
 export const keyOf = (i) => (i ? "t" + i : "lead");
 
-export function levels(layers, guide = -1, voice = false) {
-  const solo = layers.some((p, i) => p.solo && !p.mute && i !== guide);
+export function levels(layers, guide = -1, voice = false, accompany = true) {
+  const included = (p, i) =>
+    p.role !== "empty" && (accompany || !!p.score) && i !== guide && !p.mute;
+  const solo = layers.some((p, i) => p.solo && included(p, i));
   const mix = { hum: voice ? 72 : 0 },
     pan = {};
   layers.forEach((p, i) => {
-    const enabled = i !== guide && !p.mute && (!solo || p.solo);
+    const enabled = included(p, i) && (!solo || p.solo);
     mix[keyOf(i)] = enabled ? p.gain : 0;
     pan[keyOf(i)] = p.pan;
   });
@@ -82,7 +84,8 @@ export function withTake(band, index, score, edited = false) {
       ...band,
       layers: [...band.layers, addLayer(score.instrument, "take", score)],
     };
-  const next = index ? score : { ...score, rhythm: prev.score.rhythm };
+  const next =
+    index || !prev.score ? score : { ...score, rhythm: prev.score.rhythm };
   return update(band, index, {
     score: next,
     role: index ? "take" : "lead",
@@ -105,9 +108,14 @@ export function promote(state, index) {
     pan: 0,
     sync: "raw",
     offset: 0,
-    score: { ...next.score, rhythm: old.score.rhythm },
+    score: { ...next.score, rhythm: old.score?.rhythm ?? next.score.rhythm },
   };
-  layers[index] = { ...old, role: "take", gain: next.gain, pan: next.pan };
+  layers[index] = {
+    ...old,
+    role: old.score ? "take" : "empty",
+    gain: next.gain,
+    pan: next.pan,
+  };
   [inputs[0], inputs[index]] = [inputs[index], inputs[0]];
   return { band: { ...band, layers }, inputs };
 }
@@ -121,7 +129,7 @@ export function retainedInputs(state) {
 
 export function changeInstrument(layer, patch, drum) {
   const role = layer.role === "beat" && !drum ? "mirror" : layer.role;
-  return { patch, role, locked: true };
+  return { patch, role, locked: layer.role !== "empty" };
 }
 
 export function fitInputs(inputs, count) {

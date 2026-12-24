@@ -16,7 +16,13 @@ before(async () => {
   );
 });
 after(async () => browser?.close());
-async function pageFor(t, width = 1280, init, acceptDownloads = true) {
+async function pageFor(
+  t,
+  width = 1280,
+  init,
+  acceptDownloads = true,
+  path = "/hum",
+) {
   const p = await browser.newPage({
     acceptDownloads,
     viewport: { width, height: 890 },
@@ -38,7 +44,7 @@ async function pageFor(t, width = 1280, init, acceptDownloads = true) {
     assert.deepEqual(errors, []);
   });
   if (init) await p.addInitScript(init);
-  await p.goto(root);
+  await p.goto(root + path);
   await p.waitForSelector("[data-patch=haegeum]", { state: "attached" });
   return p;
 }
@@ -1239,12 +1245,12 @@ async function bandFile(p, button, files) {
   await (await ready).setFiles(files);
 }
 async function bandInput(p, key) {
+  const response = await p.request.get(root + "/api/hum/example/" + key);
+  assert.equal(response.status(), 200, key + " recording");
   return {
     name: key + ".wav",
     mimeType: "audio/wav",
-    buffer: await (
-      await p.request.get(root + "/api/hum/example/" + key)
-    ).body(),
+    buffer: await response.body(),
   };
 }
 test("band: one clock, twelve chosen tracks, solo, pan and undo without rerenders", async (t) => {
@@ -1288,12 +1294,19 @@ test("band: one clock, twelve chosen tracks, solo, pan and undo without rerender
   );
   await p.locator('#bandTracks [data-key="solo"]').nth(10).click();
   await p.locator('#bandTracks [data-key="mute"]').nth(11).click();
+  await p.locator("#bandTracks .bandId").nth(11).click();
   await p.locator("#bandPan").press("End");
-  await p.locator("#bandTracks input").last().press("Home");
+  await p.locator("#bandTracks .bandStrip input").last().press("Home");
   await p.click("#bandUndo");
-  assert.equal(await p.locator("#bandTracks input").last().inputValue(), "60");
+  assert.equal(
+    await p.locator("#bandTracks .bandStrip input").last().inputValue(),
+    "60",
+  );
   await p.click("#bandRedo");
-  assert.equal(await p.locator("#bandTracks input").last().inputValue(), "0");
+  assert.equal(
+    await p.locator("#bandTracks .bandStrip input").last().inputValue(),
+    "0",
+  );
   assert.equal(renders.length, count);
   const result = JSON.parse(await bandDownload(p));
   assert.equal(result.layers.length, 12);
@@ -1326,7 +1339,10 @@ test("band: files replace only the chosen layer, survive a new recommendation an
   await p.fill("#bandOffset", "80");
   await p.press("#bandOffset", "Tab");
   await bandReady(p, 8);
-  await p.locator("#bandTracks select").nth(1).selectOption("haegeum");
+  await p
+    .locator("#bandTracks .bandName select")
+    .nth(1)
+    .selectOption("haegeum");
   await bandReady(p, 8);
   const changed = JSON.parse(await bandDownload(p));
   assert.equal(changed.layers[1].score.title, "ripple");
@@ -1336,6 +1352,7 @@ test("band: files replace only the chosen layer, survive a new recommendation an
   assert.deepEqual(changed.layers[0], original.layers[0]);
   assert.deepEqual(changed.layers.slice(2), original.layers.slice(2));
   await bandFile(p, "#bandImport", [ripple, spring]);
+  await p.click("#mapApply");
   await bandReady(p, 10);
   await p.click("#bandRecommend");
   await bandReady(p, 11);
@@ -1461,6 +1478,7 @@ test("band: a private copy restores only each track's own microphone audio local
     await bandInput(p, "spring"),
     await bandInput(p, "ripple"),
   ]);
+  await p.click("#mapApply");
   await bandReady(p, 10, true);
   const id = p.locator("#bandTracks .bandId");
   await id.nth(8).click();
@@ -1521,6 +1539,7 @@ test("band: note editor keeps the chosen take, raw audio, phase and pan", async 
   const p = await bandExample(t);
   await bandFile(p, "#bandImport", [await bandInput(p, "spring")]);
   await bandReady(p, 9);
+  await p.locator("#bandTracks .bandId").nth(8).click();
   await p.selectOption("#bandSync", "first");
   await bandReady(p, 9);
   await p.fill("#bandOffset", "250");
@@ -1601,7 +1620,7 @@ test("band: changing one patch reuses all other buffers and keeps playback posit
   const mark = +(await p.inputValue("#bandSeek"));
   await p.click("#bandLoop");
   const r = response();
-  await p.locator("#bandTracks select").nth(1).selectOption("piri");
+  await p.locator("#bandTracks .bandName select").nth(1).selectOption("piri");
   const data = await (await r).body();
   const info = JSON.parse(
     data.subarray(4, 4 + data.readUInt32LE(0)).toString(),
@@ -1652,6 +1671,7 @@ test("band: start from six separate recordings, promote one, keep original takes
     }
   }
   await bandFile(p, "#bandFile", takes);
+  await p.click("#mapApply");
   await bandReady(p, 6, true);
   const project = JSON.parse(await bandDownload(p));
   const layers = project.layers;
@@ -1716,6 +1736,7 @@ test("band: protect manually chosen instruments and reject a broken batch atomic
     clip,
     documentFile("chosen.hum.json", chosen),
   ]);
+  await p.click("#mapApply");
   await bandReady(p, 10, true);
   const after = JSON.parse(await bandDownload(p));
   assert.deepEqual(after.layers.slice(0, 8), initial.layers);
@@ -1730,4 +1751,645 @@ test("band: protect manually chosen instruments and reject a broken batch atomic
     document.getElementById("bandNotice").textContent.includes("12개"),
   );
   assert.deepEqual(JSON.parse(await bandDownload(p)), after);
+});
+
+// Start the same way as the Ubuntu launcher. The previous tests cover
+// opening an ensemble from the single-instrument editor at /hum.
+async function tracksPage(t, width = 1340, init) {
+  const p = await pageFor(
+    t,
+    width,
+    init ||
+      (() => {
+        window.micRequests = 0;
+        Object.defineProperty(navigator, "mediaDevices", {
+          value: {
+            getUserMedia: async () => {
+              window.micRequests++;
+              throw new DOMException("denied", "NotAllowedError");
+            },
+          },
+        });
+      }),
+    true,
+    "/",
+  );
+  p.setDefaultTimeout(20000);
+  await bandReady(p, 5);
+  return p;
+}
+const track = (i) => "#bandTracks > li:nth-child(" + i + ") ";
+const placeFile = (p, i, file) =>
+  bandFile(p, track(i) + "[data-action=file]", file);
+const stepShown = (p, n) =>
+  p.waitForSelector('#bandLesson[data-step="' + n + '"]:visible');
+async function buttonsFit(p, width, height, all = false) {
+  await p.setViewportSize({ width, height });
+  const result = await p.evaluate(() => {
+    const rows = [...document.querySelectorAll("#bandTracks>li")];
+    const visible = rows
+      .flatMap((row) => [
+        ...row.querySelectorAll(
+          ".takeActions button,.trackSettings,.bandStrip button,.bandName select",
+        ),
+      ])
+      .map((b) => b.getBoundingClientRect())
+      .filter((r) => r.width > 0);
+    return {
+      overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      offscreen: visible.filter((r) => r.right > innerWidth + 1 || r.left < -1)
+        .length,
+      overlap: visible.some((a, i) =>
+        visible
+          .slice(i + 1)
+          .some(
+            (b) =>
+              a.right > b.left + 1 &&
+              b.right > a.left + 1 &&
+              a.top < b.bottom - 1 &&
+              b.top < a.bottom - 1,
+          ),
+      ),
+      bottom: rows.at(-1).getBoundingClientRect().bottom,
+    };
+  });
+  assert.equal(result.overflow, false, String(width));
+  assert.equal(result.offscreen, 0, String(width));
+  assert.equal(result.overlap, false, String(width));
+  if (all)
+    assert.ok(
+      result.bottom <= height + 1,
+      JSON.stringify({ width, height, ...result }),
+    );
+}
+test("workspace: visible five instruments, one-click sizes, solo tab, no automatic mic or sound", async (t) => {
+  const p = await tracksPage(t);
+  assert.equal(await p.getAttribute("#band", "aria-current"), "page");
+  assert.ok(await p.isVisible("#bandLearn"));
+  assert.ok(await p.isVisible("#bandTwelve"));
+  assert.equal(await p.locator("#bandTracks .rowmic:visible").count(), 5);
+  assert.equal(await p.locator("#bandTracks .rowfolder:visible").count(), 5);
+  assert.equal(await p.inputValue(track(2) + "select"), "haegeum");
+  for (const n of [8, 3, 5, 12]) {
+    await p.getByRole("button", { name: n + "트랙", exact: true }).click();
+    await bandReady(p, n);
+    assert.equal(
+      await p.getAttribute('[data-size="' + n + '"]', "aria-pressed"),
+      "true",
+    );
+  }
+  const chosen = await p
+    .locator("#bandTracks .bandName select")
+    .evaluateAll((els) => els.map((e) => e.value));
+  assert.equal(new Set(chosen).size, 12);
+  for (const [w, h] of [
+    [1340, 860],
+    [1024, 768],
+    [945, 800],
+    [768, 968],
+    [390, 844],
+    [320, 667],
+  ])
+    await buttonsFit(p, w, h, w >= 945);
+  await p.click("#bandClose");
+  assert.ok(await p.isVisible("#mic"));
+  await p.click("#band");
+  await bandReady(p, 12);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+  assert.ok(await p.isHidden(".bandPlay"));
+});
+test("workspace: optional lesson uses the editor controls, preserves the chosen layout and works again", async (t) => {
+  const p = await tracksPage(t);
+  await p.click('[data-size="8"]');
+  await bandReady(p, 8);
+  await p.locator(track(3) + ".bandName select").selectOption("yanggeum");
+  await bandReady(p, 8);
+  const before = JSON.parse(await bandDownload(p));
+  await p.click("#bandLearn");
+  await stepShown(p, 1);
+  await p.click("#lessonLeave");
+  await bandReady(p, 8);
+  assert.deepEqual(JSON.parse(await bandDownload(p)), before);
+  await p.click("#bandLearn");
+  await stepShown(p, 1);
+  await bandReady(p, 5, true);
+  await p.click(track(2) + ".listenOne");
+  await stepShown(p, 2);
+  assert.equal(await p.locator("#bandTracks .rowmic:enabled").count(), 0);
+  await p.getByRole("button", { name: "02 해금에 잔물결 넣기" }).click();
+  await stepShown(p, 3);
+  assert.match(await p.textContent(track(2) + ".bandBadge"), /개별 허밍잔물결/);
+  await p.click('[data-size="12"]');
+  await stepShown(p, 4);
+  await bandReady(p, 12, true);
+  assert.equal(
+    await p.locator('#bandTracks li[data-source="auto"]').count(),
+    10,
+  );
+  assert.equal(await p.locator("#bandTracks .bandChart").count(), 12);
+  assert.match(await p.textContent(track(2) + ".bandBadge"), /잔물결/);
+  await p.click("#bandPlay");
+  await stepShown(p, 5);
+  await p.waitForFunction(
+    () => +document.getElementById("bandSeek").value > 60,
+  );
+  await p.click("#lessonAgain");
+  await stepShown(p, 1);
+  for (const n of [2, 3, 4, 5]) {
+    await p.click("#lessonDo");
+    await stepShown(p, n);
+  }
+  await p.click("#lessonDo");
+  await bandReady(p, 8);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+  assert.deepEqual(JSON.parse(await bandDownload(p)), before);
+  await p.click("#bandUndo");
+  await bandReady(p, 8);
+  assert.equal(await p.inputValue(track(3) + "select"), "daegeum");
+});
+test("workspace: start at row two, save and reopen before a lead, fill only empty tracks, undo, compare raw and instrument", async (t) => {
+  const p = await tracksPage(t);
+  await placeFile(p, 2, await bandInput(p, "ripple"));
+  await bandReady(p, 5, true);
+  const prior = JSON.parse(await bandDownload(p, "private"));
+  assert.deepEqual(
+    prior.layers.map((l) => l.role),
+    ["empty", "take", "empty", "empty", "empty"],
+  );
+  assert.ok(prior.recordings[1]);
+  await bandFile(p, "#bandLoad", documentFile("waiting.band.json", prior));
+  await p.waitForFunction(
+    () => document.querySelector("#bandState").textContent === "저장됨",
+  );
+  await bandReady(p, 5, true);
+  await placeFile(p, 1, await bandInput(p, "wind"));
+  await p.waitForSelector(track(1) + ".hearRaw");
+  await bandReady(p, 5, true);
+  const next = JSON.parse(await bandDownload(p, "private"));
+  assert.deepEqual(next.layers[1], prior.layers[1]);
+  assert.deepEqual(next.recordings[1], prior.recordings[1]);
+  assert.equal(
+    next.layers.filter((l) => !l.score && l.role !== "empty").length,
+    3,
+  );
+  await p.click(track(2) + ".hearRaw");
+  assert.equal(
+    await p.getAttribute(track(2) + ".hearRaw", "aria-pressed"),
+    "true",
+  );
+  await p.click(track(2) + ".listenOne");
+  assert.equal(
+    await p.getAttribute(track(2) + ".hearRaw", "aria-pressed"),
+    "false",
+  );
+  assert.equal(
+    await p.getAttribute(track(2) + ".listenOne", "aria-pressed"),
+    "true",
+  );
+  await p.waitForFunction(() =>
+    document
+      .querySelector("#bandTracks li:nth-child(2).audition")
+      ?.style.getPropertyValue("--clipAt"),
+  );
+  assert.equal(await p.inputValue("#bandSeek"), "0");
+  const unchanged = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(await p.locator("#bandTracks .audition").count(), 0);
+  assert.deepEqual(unchanged, next);
+  await p.click("#bandSeparate");
+  await p.waitForSelector('#bandSeparate[aria-pressed="true"]');
+  await bandReady(p, 5, true);
+  assert.equal(await p.locator("#bandTracks .bandChart").count(), 2);
+  const without = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(without.accompany, false);
+  assert.deepEqual(without.layers, next.layers);
+  await p.click("#bandUndo");
+  await bandReady(p, 5, true);
+  assert.deepEqual(JSON.parse(await bandDownload(p, "private")), next);
+  await p.click("#bandRedo");
+  await bandReady(p, 5, true);
+  await p.click("#bandAuto");
+  await bandReady(p, 5, true);
+  assert.deepEqual(JSON.parse(await bandDownload(p, "private")), next);
+});
+test("workspace: file mapping assigns, swaps, cancels and preserves existing takes", async (t) => {
+  const p = await tracksPage(t);
+  await p.click("#bandSeparate");
+  await p.waitForSelector('#bandSeparate[aria-pressed="true"]');
+  const takes = [await bandInput(p, "wind"), await bandInput(p, "spring")];
+  await bandFile(p, "#bandFile", takes);
+  await p.click("#mapCancel");
+  assert.equal(await p.locator("#bandTracks .bandChart").count(), 0);
+  await bandFile(p, "#bandFile", takes);
+  await p.waitForSelector("#mapRows li");
+  assert.equal(await p.getAttribute("#mapExisting", "aria-pressed"), "true");
+  const dest = p.locator("#mapRows li:first-child select").first();
+  await dest.selectOption("1");
+  assert.equal(
+    await p.locator("#mapRows li:nth-child(2) select").first().inputValue(),
+    "0",
+  );
+  await p
+    .locator("#mapRows li:first-child select")
+    .last()
+    .selectOption("ajaeng");
+  await p.click("#mapApply");
+  await bandReady(p, 5, true);
+  const data = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(data.layers[0].score.title, "spring");
+  assert.equal(data.layers[1].score.title, "wind");
+  assert.equal(data.layers[1].patch, "ajaeng");
+  assert.equal(data.layers[2].role, "empty");
+  assert.equal(data.accompany, false);
+  await bandFile(p, "#bandImport", takes);
+  await p.waitForSelector("#mapRows li");
+  assert.ok(await p.isHidden("#mapTabs"));
+  assert.deepEqual(
+    await p
+      .locator("#mapRows li:first-child select:first-of-type option")
+      .evaluateAll((els) => els.map((e) => e.value)),
+    ["2", "3", "4"],
+  );
+  await p.click("#mapApply");
+  await p.waitForSelector(track(4) + ".hearRaw");
+  await bandReady(p, 5, true);
+  const after = JSON.parse(await bandDownload(p, "private"));
+  assert.deepEqual(after.layers.slice(0, 2), data.layers.slice(0, 2));
+  assert.deepEqual(after.recordings.slice(0, 2), data.recordings.slice(0, 2));
+});
+test("workspace: choose exact instruments first and record directly in a non-lead slot", async (t) => {
+  const p = await tracksPage(t, 1180, virtualMic);
+  await p.click("#bandLineup");
+  await p.click("#bandPicked button:first-child");
+  await p.check('#bandChoices input[value="janggu"]');
+  assert.ok(await p.isDisabled("#bandPickAdd"));
+  await p.uncheck('#bandChoices input[value="janggu"]');
+  const keys = ["daegeum", "gayageum", "piri", "janggu", "danso", "geomungo"];
+  for (const key of keys)
+    await p.check('#bandChoices input[value="' + key + '"]');
+  await p.click("#bandPickAdd");
+  await bandReady(p, keys.length);
+  await p
+    .getByRole("button", { name: "03 향피리 허밍 녹음", exact: true })
+    .click();
+  assert.match(await p.textContent("#recordTitle"), /03 향피리/);
+  assert.equal(await p.isVisible("#liveRow"), false);
+  assert.equal(await p.isVisible("#recordAlongLabel"), false);
+  await p.waitForSelector("#start:enabled");
+  await p.click("#start");
+  await p.waitForTimeout(860);
+  await p.getByRole("button", { name: "이 줄에 넣기" }).click();
+  await bandReady(p, 6, true);
+  const before = JSON.parse(await bandDownload(p, "private"));
+  assert.deepEqual(
+    before.layers.map((l) => l.patch),
+    keys,
+  );
+  assert.deepEqual(
+    before.layers.map((l) => l.role),
+    ["empty", "empty", "take", "empty", "empty", "empty"],
+  );
+  assert.equal(before.layers[2].score.instrument, "piri");
+  assert.equal(before.recordings.filter(Boolean).length, 1);
+  assert.ok(
+    await p.evaluate(() =>
+      window.fake.tracks.every((t) => t.readyState === "ended"),
+    ),
+  );
+  await p.click(track(3) + ".trackSettings");
+  await p.click("#bandMain");
+  await p.waitForFunction(
+    () => document.querySelector("#bandTracks select").value === "piri",
+  );
+  await bandReady(p, 6, true);
+  const after = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(after.layers[0].patch, "piri");
+  assert.equal(after.layers[0].role, "lead");
+  assert.deepEqual(after.recordings[0], before.recordings[2]);
+  assert.equal(after.recordings[2], null);
+  assert.equal(after.layers[2].patch, "daegeum");
+});
+test("workspace: 12-track example, preserve all other tracks when swapping a file, reset and restore", async (t) => {
+  const p = await tracksPage(t);
+  await p.click('[data-size="3"]');
+  await bandReady(p, 3);
+  await p.getByRole("button", { name: "12트랙 예시 열기" }).click();
+  await bandReady(p, 12, true);
+  const initial = JSON.parse(await bandDownload(p));
+  assert.equal(new Set(initial.layers.map((l) => l.patch)).size, 12);
+  assert.equal(initial.layers.filter((l) => !!l.score).length, 1);
+  assert.equal(await p.locator("#bandTracks .bandChart canvas").count(), 12);
+  assert.ok(await p.isHidden("#bandLesson"));
+  for (const [w, h] of [
+    [1340, 860],
+    [1024, 768],
+    [945, 800],
+    [721, 745],
+    [390, 844],
+    [320, 760],
+  ])
+    await buttonsFit(p, w, h, w >= 945);
+  await p.setViewportSize({ width: 1340, height: 860 });
+  await placeFile(p, 12, await bandInput(p, "spring"));
+  await p.waitForSelector(track(12) + ".hearRaw");
+  await bandReady(p, 12, true);
+  const next = JSON.parse(await bandDownload(p));
+  assert.deepEqual(next.layers.slice(0, 11), initial.layers.slice(0, 11));
+  assert.equal(next.layers[11].role, "take");
+  assert.equal(next.layers[11].patch, initial.layers[11].patch);
+  assert.ok(await p.isDisabled('[data-size="8"]'));
+  await p.click(track(12) + ".trackSettings");
+  await p.click("#bandErase");
+  await p.waitForSelector(track(12) + ".dropSpace");
+  assert.equal(JSON.parse(await bandDownload(p)).layers[11].role, "empty");
+  await p.click("#bandUndo");
+  await bandReady(p, 12, true);
+  assert.deepEqual(JSON.parse(await bandDownload(p)), next);
+  await p.click("#bandRelink");
+  await p.waitForSelector(track(12) + ".bandChart");
+  await bandReady(p, 12, true);
+  const linked = JSON.parse(await bandDownload(p));
+  assert.equal(linked.layers[11].role, "beat");
+  assert.equal(linked.layers[11].score, null);
+  await p.click("#bandClear");
+  await bandReady(p, 3);
+  assert.equal(await p.locator("#bandTracks .bandChart").count(), 0);
+});
+test("workspace: mic denial, cancelled recording and a broken file leave every instrument intact", async (t) => {
+  const p = await tracksPage(t);
+  await p.click("#bandTwelve");
+  await bandReady(p, 12, true);
+  const baseline = JSON.parse(await bandDownload(p));
+  await p.click(track(8) + ".rowmic");
+  await p.waitForFunction(() =>
+    document.getElementById("micTip").textContent.includes("마이크 권한"),
+  );
+  assert.match(await p.textContent("#recordTitle"), /08 좌고/);
+  assert.ok(await p.isDisabled("#start"));
+  await p.keyboard.press("Escape");
+  await placeFile(p, 8, {
+    name: "bad.wav",
+    mimeType: "audio/wav",
+    buffer: Buffer.from("not sound"),
+  });
+  await p.waitForSelector("#bandNotice.problem:visible");
+  assert.deepEqual(JSON.parse(await bandDownload(p)), baseline);
+  assert.equal(await p.evaluate(() => window.micRequests), 1);
+});
+test("workspace: editing during practice keeps user input after exiting the lesson", async (t) => {
+  const p = await tracksPage(t, 390);
+  await p.click("#bandLearn");
+  await bandReady(p, 5, true);
+  await placeFile(p, 3, await bandInput(p, "spring"));
+  await p.waitForSelector(track(3) + ".hearRaw");
+  assert.ok(await p.isHidden("#bandLesson"));
+  assert.equal(await p.textContent("#bandState"), "미저장");
+  const newState = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(newState.layers[2].score.title, "spring");
+  assert.equal(newState.recordings.filter(Boolean).length, 2);
+  await p.click("#bandClose");
+  await p.click("#band");
+  await bandReady(p, 5, true);
+  assert.deepEqual(JSON.parse(await bandDownload(p, "private")), newState);
+});
+
+async function dropExamples(p, index, keys) {
+  await p.locator(track(index) + ".bandName").evaluate(async (el, keys) => {
+    const transfer = new DataTransfer();
+    for (const key of keys) {
+      const r = await fetch("/api/hum/example/" + key);
+      if (!r.ok) throw Error("Unable to load bundled recording");
+      transfer.items.add(
+        new File([await r.blob()], key + ".wav", { type: "audio/wav" }),
+      );
+    }
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: transfer });
+    el.dispatchEvent(event);
+  }, keys);
+}
+
+test("workspace: drag a batch onto one row, switch assignment tabs, then drop a single file", async (t) => {
+  const p = await tracksPage(t);
+  await dropExamples(p, 4, ["wind", "spring"]);
+  await p.waitForSelector("#mapRows li");
+  assert.equal(await p.getAttribute("#mapExisting", "aria-pressed"), "true");
+  await p.locator("#mapRows li:nth-child(2) select").first().selectOption("3");
+  await p
+    .locator("#mapRows li:nth-child(2) select")
+    .last()
+    .selectOption("piri");
+  await p.click("#mapSuggested");
+  await p.click("#mapExisting");
+  assert.equal(
+    await p.locator("#mapRows li:nth-child(2) select").first().inputValue(),
+    "3",
+  );
+  assert.equal(
+    await p.locator("#mapRows li:nth-child(2) select").last().inputValue(),
+    "piri",
+  );
+  await p.click("#mapApply");
+  await bandReady(p, 5, true);
+  const first = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(first.layers[3].score.title, "spring");
+  assert.equal(first.layers[3].score.instrument, "piri");
+  assert.equal(first.layers[3].patch, "piri");
+  assert.equal(first.recordings.filter(Boolean).length, 2);
+  await dropExamples(p, 2, ["ripple"]);
+  await p.waitForSelector(track(2) + ".hearRaw");
+  await bandReady(p, 5, true);
+  const after = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(after.layers[1].score.title, "ripple");
+  assert.equal(after.layers[1].score.instrument, "haegeum");
+  for (const i of [0, 2, 3, 4]) {
+    assert.deepEqual(after.layers[i], first.layers[i]);
+    assert.equal(after.recordings[i], first.recordings[i]);
+  }
+});
+
+test("workspace: microphone denial offers a file for the exact same instrument", async (t) => {
+  const p = await tracksPage(t, 375);
+  await p.click(track(4) + ".rowmic");
+  await bandFile(p, "#recordFile", await bandInput(p, "spring"));
+  await bandReady(p, 5, true);
+  assert.ok(await p.isHidden("#record"));
+  assert.equal(await p.locator("#bandTracks .hearRaw").count(), 1);
+  assert.ok(await p.isVisible(track(4) + ".hearRaw"));
+  assert.equal(await p.evaluate(() => window.micRequests), 1);
+  const project = JSON.parse(await bandDownload(p));
+  assert.equal(project.layers[3].score.instrument, "geomungo");
+  assert.equal(project.layers[0].role, "empty");
+});
+
+test("workspace: keep only the instruments from a demo and undo back to the previous setup", async (t) => {
+  const p = await tracksPage(t, 945);
+  await p.click('[data-size="3"]');
+  await bandReady(p, 3);
+  await p.click("#bandTwelve");
+  await bandReady(p, 12, true);
+  const demo = JSON.parse(await bandDownload(p));
+  await p.click("#bandUse");
+  await p.waitForSelector("#bandWelcome:visible");
+  await bandReady(p, 12);
+  assert.ok(await p.isHidden(".bandPlay"));
+  assert.equal(await p.locator("#bandTracks .hearRaw").count(), 0);
+  const blank = JSON.parse(await bandDownload(p));
+  assert.ok(
+    blank.layers.every((row) => row.role === "empty" && row.score === null),
+  );
+  assert.deepEqual(
+    blank.layers.map((row) => row.patch),
+    demo.layers.map((row) => row.patch),
+  );
+  await p.click("#bandUndo");
+  await bandReady(p, 3);
+  await p.click("#bandLearn");
+  await stepShown(p, 1);
+  for (const n of [2, 3, 4, 5]) {
+    await p.click("#lessonDo");
+    await stepShown(p, n);
+  }
+  await p.click("#lessonUse");
+  await p.waitForSelector("#bandWelcome:visible");
+  await bandReady(p, 12);
+  assert.deepEqual(JSON.parse(await bandDownload(p)), blank);
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
+});
+
+test("workspace: search and keep multiple seats with the same instrument", async (t) => {
+  const p = await tracksPage(t);
+  await p.locator(track(3) + ".bandName select").selectOption("haegeum");
+  await bandReady(p, 5);
+  await p.click("#bandLineup");
+  await p.fill("#bandSearch", "해 금");
+  assert.equal(await p.locator("#bandChoices label:visible").count(), 1);
+  await p.fill("#bandSearch", "이름없음");
+  assert.ok(await p.isVisible("#noInstruments"));
+  await p.fill("#bandSearch", "janggu");
+  assert.equal(
+    await p.locator("#bandChoices label:visible input").inputValue(),
+    "janggu",
+  );
+  await p.click("#bandPickAdd");
+  await bandReady(p, 5);
+  for (const i of [2, 3])
+    assert.equal(await p.inputValue(track(i) + ".bandName select"), "haegeum");
+});
+
+test("workspace: recover the board after the first instrument lookup fails", async (t) => {
+  const p = await pageFor(t);
+  await p.route(
+    "**/api/hum/band/info",
+    (route) => route.fulfill({ status: 503, json: { error: "busy" } }),
+    { times: 1 },
+  );
+  await p.click("#band");
+  await p.waitForSelector("#bandRetry:visible");
+  await p.click("#bandRetry");
+  await bandReady(p, 5);
+  assert.equal(await p.locator("#bandTracks .rowmic:visible").count(), 5);
+  assert.ok(await p.isHidden("#bandRetry"));
+});
+
+test("workspace: twelve separate file inputs, swap endpoints, then replace only one recording", async (t) => {
+  const p = await tracksPage(t);
+  await p.click("[data-size='12']");
+  await bandReady(p, 12);
+  await p.click("#bandSeparate");
+  await p.waitForSelector('#bandSeparate[aria-pressed="true"]');
+  // The local render queue is bounded. Fetch examples in the same order
+  // as a user would, then submit the whole batch through a single chooser.
+  const clips = [];
+  for (const key of ["ripple", "spring", "wind"])
+    clips.push(await bandInput(p, key));
+  const files = Array.from({ length: 12 }, (_, i) => ({
+    ...clips[i % clips.length],
+    name: "연습 " + (i + 1) + ".wav",
+  }));
+  await bandFile(p, "#bandFile", files);
+  await p.waitForSelector("#mapRows li:nth-child(12)");
+  await p.locator("#mapRows li:first-child select").first().selectOption("11");
+  await p.click("#mapApply");
+  await p.waitForSelector(track(12) + ".hearRaw");
+  await bandReady(p, 12, true);
+  assert.equal(await p.locator("#bandTracks .listenOne:enabled").count(), 12);
+  assert.equal(await p.locator("#bandTracks .hearRaw").count(), 12);
+  assert.ok(await p.isDisabled("#bandImport"));
+  const prior = JSON.parse(await bandDownload(p, "private"));
+  assert.equal(prior.recordings.filter(Boolean).length, 12);
+  assert.equal(prior.layers[0].score.title, "연습 12");
+  assert.equal(prior.layers[11].score.title, "연습 1");
+  assert.ok(prior.layers.slice(1).every((item) => item.role === "take"));
+  await placeFile(p, 8, clips[0]);
+  await p.waitForFunction(
+    () =>
+      document.querySelector("#bandTracks li:nth-child(8) .bandBadge span")
+        ?.textContent === "ripple",
+  );
+  await bandReady(p, 12, true);
+  const after = JSON.parse(await bandDownload(p, "private"));
+  for (let i = 0; i < 12; i++) {
+    if (i === 7) {
+      assert.notEqual(after.recordings[i], prior.recordings[i]);
+      assert.equal(after.layers[i].score.title, "ripple");
+    } else {
+      assert.deepEqual(after.layers[i], prior.layers[i]);
+      assert.equal(after.recordings[i], prior.recordings[i]);
+    }
+  }
+});
+
+test("workspace: a full lineup can replace selected backing after confirmation without replacing original recordings", async (t) => {
+  const p = await tracksPage(t);
+  await p.click("#bandTwelve");
+  await bandReady(p, 12, true);
+  const before = JSON.parse(await bandDownload(p, "private"));
+  const files = [await bandInput(p, "ripple"), await bandInput(p, "spring")];
+  assert.equal(await p.textContent("#bandImport"), "반주에 파일 넣기");
+  await bandFile(p, "#bandImport", [files[0]]);
+  await p.click("#mapCancel");
+  await bandReady(p, 12, true);
+  assert.deepEqual(JSON.parse(await bandDownload(p, "private")), before);
+  await bandFile(p, "#bandImport", files);
+  const select = p.locator("#mapRows li:first-child select").first();
+  await p.waitForSelector("#mapApply:visible");
+  assert.equal(await select.locator("option[value='0']").count(), 0);
+  await select.selectOption("11");
+  await p.click("#mapApply");
+  await p.waitForSelector(track(12) + ".hearRaw");
+  await bandReady(p, 12, true);
+  const next = JSON.parse(await bandDownload(p, "private"));
+  for (let i = 0; i < 12; i++) {
+    if (i !== 11 && i !== 2) assert.deepEqual(next.layers[i], before.layers[i]);
+  }
+  assert.equal(next.layers[11].score.title, "ripple");
+  assert.equal(next.layers[2].score.title, "spring");
+  assert.equal(next.recordings[0], before.recordings[0]);
+  await p.click("#bandUndo");
+  await bandReady(p, 12, true);
+  assert.deepEqual(JSON.parse(await bandDownload(p, "private")), before);
+});
+
+test("workspace: returning from the solo tab keeps a saved blank lineup until explicit transfer", async (t) => {
+  const p = await tracksPage(t);
+  await p.click('[data-size="8"]');
+  await bandReady(p, 8);
+  await p.locator(track(1) + ".bandName select").selectOption("piri");
+  await bandReady(p, 8);
+  await bandDownload(p);
+  await p.click("#bandNotice .confirm-save");
+  await p.click("#bandClose");
+  await example(p, "spring");
+  await p.click("#band");
+  await bandReady(p, 8);
+  assert.equal(await p.locator("#bandTracks .bandChart").count(), 0);
+  await p.click("#bandBring");
+  await bandReady(p, 8, true);
+  const after = JSON.parse(await bandDownload(p));
+  assert.equal(after.layers[0].patch, "piri");
+  assert.equal(after.layers[0].score.title, "봄마중");
+  assert.ok(after.layers.every((layer) => layer.role !== "empty"));
+  await p.click("#bandUndo");
+  await p.waitForSelector("#bandBring:visible");
+  assert.equal(await p.locator("#bandTracks .bandChart").count(), 0);
 });

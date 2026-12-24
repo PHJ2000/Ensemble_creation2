@@ -94,12 +94,16 @@ class Plan:
 
     @classmethod
     def make(cls, band):
-        source = source_events(band.lead)
-        shares = excerpts(source["mirror"], sum(p.role == "share" for p in band.layers))
+        source = source_events(band.lead) if band.lead else {"mirror": []}
+        band = band.partition()
+        shares = {}
         parts = []
-        duration = band.lead.duration
+        duration = band.lead.duration if band.lead else 0
         for index, layer in enumerate(band.layers):
             score = layer.score or band.lead
+            if not band.enabled(layer):
+                parts.append([])
+                continue
             if layer.role in ("lead", "mirror"):
                 events = source["mirror"]
             elif layer.role == "take":
@@ -113,14 +117,19 @@ class Plan:
                 if layer.sync == "raw":
                     duration = max(duration, score.duration + layer.offset)
             elif layer.role == "share":
-                events = next(shares, [])
+                position, count = layer.section
+                if count not in shares:
+                    shares[count] = list(excerpts(source["mirror"], count))
+                events = (
+                    shares[count][position] if position < len(shares[count]) else []
+                )
             elif layer.role == "beat":
                 events = source[SOURCES.get(layer.patch, layer.patch)]
             else:
                 events = source[layer.role]
             if events:
                 events = layer.align(
-                    revoice(events, layer.patch, score, layer.role), band.lead
+                    revoice(events, layer.patch, score, layer.role), band.lead or score
                 )
             part = [replace(e, bus=bus(index)) for e in events]
             if part:
@@ -188,6 +197,9 @@ def rank_instruments(score):
 
 def recommend(band, raw):
     """Replace only unlocked linked parts. A recorded part is always protected."""
+    if not band.lead:
+        raise ScoreError("1번 트랙에 주선율을 먼저 넣어 주세요.")
+    band = replace(band, accompany=True)
     blend = choice(raw.get("palette", "korean"), ("korean", "mixed"), "편성")
     mixed = blend == "mixed"
     if mixed and not options()["orchestra"]:
@@ -215,7 +227,38 @@ def recommend(band, raw):
     score = replace(
         score, instrument=key if key in RANGES else score.instrument, rhythm=rhythm
     )
+    if "fill" in raw and "rhythm" not in raw:
+        # Adding an instrument must not silently change an existing lead,
+        # including a deliberately unmetered one.
+        score = main.score
     layers = [replace(main, patch=key, score=score)]
+    if "fill" in raw:
+        # Reuse the existing instrument assignment, but keep the player's
+        # chosen order. Only explicit empty destinations may be filled.
+        indices = raw["fill"]
+        if (
+            not isinstance(indices, list)
+            or not 1 <= len(indices) < len(band.layers)
+            or any(
+                type(i) is not int
+                or not 1 <= i < len(band.layers)
+                or band.layers[i].role != "empty"
+                for i in indices
+            )
+            or len(set(indices)) != len(indices)
+            or "lineup" in raw
+            or key != main.patch
+        ):
+            raise ScoreError("반주를 넣을 빈 트랙을 확인하세요.")
+        layers.extend(others)
+        keep = [layer for i, layer in enumerate(layers) if i not in indices]
+        patches = list(dict.fromkeys(layers[i].patch for i in indices))
+        parts = assign(patches, keep, source_events(score))
+        by_patch = {part.patch: part for part in parts}
+        for i in indices:
+            picked = by_patch[layers[i].patch]
+            layers[i] = replace(picked, gain=layers[i].gain, pan=layers[i].pan)
+        return replace(band, layers=tuple(layers))
     layers.extend(p for p in others if p.score or p.locked)
     roles = {(p.role, p.patch if p.role == "beat" else "") for p in layers}
     sources = source_events(score)

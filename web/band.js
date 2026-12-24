@@ -1,5 +1,7 @@
 import { $, bindTitle, notices, press } from "./ui.js";
 import { clamp, time } from "./music-display.js";
+import { mapFiles } from "./band-mapping.js";
+import { BandLesson } from "./band-lesson.js";
 import { EditHistory } from "./edit-history.js";
 import { parse, request } from "./hum-api.js";
 import { Transport, Preview, ClipPlayer } from "./hum-player.js";
@@ -7,16 +9,18 @@ import {
   update,
   levels,
   promote,
-  withTake,
   retainedInputs,
   fitInputs,
   changeInstrument,
-  addLayer,
-  addTakes,
   pending,
 } from "./band-state.js";
 import {
   drawTracks,
+  drawHeader,
+  focusSettings,
+  updateMode,
+  reflectAudition,
+  showDetail,
   reflectTracks,
   inspector,
   paintTime,
@@ -30,6 +34,22 @@ import {
   download,
   reopen,
 } from "./band-io.js";
+import {
+  newSession,
+  blank,
+  sized,
+  hasInput,
+  hasMelody,
+  readyToFill,
+  vacant,
+  playable,
+  putTake,
+  clearTake,
+  checkSingle,
+  fillVacancies,
+  replaceBacking,
+  rowId,
+} from "./band-seats.js";
 export { BAND_VERSION } from "./band-state.js";
 
 export class BandRoom {
@@ -50,8 +70,17 @@ export class BandRoom {
       (s, on) => paintTime(this, s, on),
       () => this.fail(Error("재생 장치를 확인하세요.")),
     );
-    this.clip = new ClipPlayer(this.player, $("bandListen"), "이 허밍 듣기");
+    this.clip = new ClipPlayer(
+      this.player,
+      $("bandListen"),
+      "허밍 원음",
+      (on) => reflectAudition(this, on ? "raw" : null),
+    );
+    this.single = new ClipPlayer(this.player, null, null, (on) =>
+      reflectAudition(this, on ? "listen" : null),
+    );
     this.state = null;
+    this.details = false;
     this.index = 0;
     this.saved = "";
     this.title = bindTitle(
@@ -63,49 +92,105 @@ export class BandRoom {
           this.local({ ...this.state.band, title });
       },
     );
-    this.bind();
+    this.lesson = new BandLesson(this);
+    this.bindWindow();
+    this.bindSetup();
+    this.bindTransport();
+    this.bindTracks();
+    this.bindFiles();
   }
-  bind() {
+  bindWindow() {
     this.dialog.addEventListener("close", () => {
-      if (!this.dialog.open) this.release();
+      if (!this.dialog.open && this.session && !this.session.signal.aborted)
+        this.release();
     });
     window.addEventListener("pagehide", () => this.release());
-    this.dialog.addEventListener("keydown", (e) => {
+    window.addEventListener("keydown", (e) => {
       if (
+        !this.dialog.open ||
+        document.querySelector("dialog[open]:not(#bandDialog)") ||
         e.isComposing ||
-        !this.state ||
         this.busy ||
-        e.target.closest("input,select,textarea")
+        !this.state
       )
         return;
+      if (e.code === "Escape" && this.details && !e.target.closest("select")) {
+        e.preventDefault();
+        this.showSettings(false);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && ["KeyS", "KeyO"].includes(e.code)) {
+        e.preventDefault();
+        if (e.code === "KeyS") this.save("project");
+        else this.pick("load");
+        return;
+      }
+      if (e.target.closest("input,select,textarea")) return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
         e.preventDefault();
         this.undo(!e.shiftKey);
       } else if (e.code === "Space" && !e.target.closest("button,summary")) {
         e.preventDefault();
-        this.play();
+        if (!e.repeat && playable(this.state)) this.play();
       }
     });
-    $("bandReturn").onclick = () => {
-      const row = $("bandTracks").children[this.index];
-      row.querySelector(".bandId").focus({ preventScroll: true });
-      row.scrollIntoView({ block: "center" });
+    $("bandUse").onclick = $("lessonUse").onclick = () => this.useInstruments();
+    $("bandRetry").onclick = () => this.prepare();
+  }
+  bindSetup() {
+    $("bandBring").onclick = () => {
+      const current = this.current();
+      if (current && !hasInput(this.state.band)) {
+        this.run("독주의 허밍을 1번에 놓고 있어요", (signal) =>
+          this.replace(current, 0, signal),
+        );
+      }
     };
-    $("bandClose").onclick = () => this.dialog.close();
-    $("bandRecord").onclick = () => this.record(0);
+    $("bandReturn").onclick = () => this.showSettings(false);
+    $("bandClose").onclick = () => this.close();
     $("bandFile").onclick = () => this.pick("start");
-    $("bandLoad").onclick = () => this.pick("load");
-    $("bandExample").onclick = () => {
-      this.player.open();
-      this.run("예시에서 합주를 만들고 있어요", async (signal) =>
-        this.start(await example(signal), signal),
-      );
+    $("bandTwelve").onclick = () => this.demo(true);
+    $("bandHow").onclick = () => $("help").click();
+    $("bandSizes").onclick = (event) => {
+      const n = +event.target.closest("[data-size]")?.dataset.size;
+      if (!n || !this.state || this.busy || n === this.state.band.layers.length)
+        return;
+      try {
+        const next = sized(this.state.band, n);
+        const added = readyToFill(next).filter(
+          (i) => i >= this.state.band.layers.length,
+        );
+        this.place(
+          next,
+          this.state.inputs,
+          Math.min(n - 1, this.index),
+          this.auto ? added : [],
+          this.lesson.step === 2 && n === 12,
+        );
+      } catch (error) {
+        this.fail(error);
+      }
     };
+    $("bandAuto").onclick = () => this.mode(true);
+    $("bandSeparate").onclick = () => this.mode(false);
+    $("bandFill").onclick = () => {
+      const { band, inputs } = this.state;
+      this.place(band, inputs, this.index, readyToFill(band));
+    };
+    $("bandErase").onclick = () => this.resetSource(false);
+    $("bandRelink").onclick = () => this.resetSource(true);
+    $("bandGuideToggle").onclick = () => this.guide(!$("bandGuide").checked);
+    $("bandLoad").onclick = () => this.pick("load");
+    $("bandExample").onclick = () => this.demo(false);
     $("bandUndo").onclick = () => this.undo(true);
     $("bandRedo").onclick = () => this.undo(false);
     $("bandClear").onclick = () => {
-      if (this.leave()) {
-        this.reset(null);
+      if (this.lesson.pristine) return this.lesson.exit();
+      if (!this.leave()) return;
+      if (this.exampleStart) this.restoreSetup(this.exampleStart);
+      else {
+        this.reset(newSession(), true);
+        window.scrollTo(0, 0);
         this.draw();
       }
     };
@@ -114,6 +199,8 @@ export class BandRoom {
     $("bandSaveStem").onclick = () => this.save("stem");
     $("bandSavePart").onclick = () => this.save("part");
     $("bandFormat").onchange = () => this.include();
+  }
+  bindTransport() {
     $("bandPlay").onclick = () => this.play();
     $("bandHome").onclick = () => this.player.seek(0);
     $("bandSeek").oninput = () => this.player.seek(+$("bandSeek").value / 1000);
@@ -126,19 +213,36 @@ export class BandRoom {
       if (playing) this.player.begin();
     };
     $("bandOriginal").onchange = () => this.mix();
+  }
+  bindTracks() {
     $("bandAdd").onclick = () =>
       choose(
         this.info,
         this.info.limit - this.state.band.layers.length,
         (patches) => this.add(patches),
       );
-    $("bandLineup").onclick = () =>
+    $("bandLineup").onclick = () => {
+      const { band } = this.state;
+      if (!hasInput(band)) {
+        choose(
+          this.info,
+          this.info.limit,
+          (patches) => {
+            const layers = patches.map(blank);
+            this.place({ ...band, layers }, [], 0, []);
+          },
+          "setup",
+          band.layers.map((p) => p.patch),
+        );
+        return;
+      }
       choose(
         this.info,
         this.info.limit - retainedInputs(this.state).length,
         (patches) => this.recommend(patches),
-        true,
+        "replace",
       );
+    };
     $("bandImport").onclick = () => this.pick("add");
     $("bandMixReset").onclick = () => {
       const band = this.state.band;
@@ -165,12 +269,12 @@ export class BandRoom {
     $("bandSwap").onclick = () => this.pick("replace");
     $("bandListen").onclick = () => {
       this.waitPlay = false;
+      this.single.stop();
       this.clip.toggle(this.state.inputs[this.index]?.samples);
     };
     $("bandReplace").onclick = () => this.record(this.index);
-    $("bandGuide").onchange = () => {
-      $("bandGuideHint").hidden = !$("bandGuide").checked;
-    };
+    $("bandGuide").onchange = () => this.guide($("bandGuide").checked);
+    $("recordAlong").onchange = () => this.guide($("recordAlong").checked);
     $("bandSync").onchange = () => this.change({ sync: $("bandSync").value });
     $("bandOffset").onchange = () =>
       this.change({
@@ -187,32 +291,178 @@ export class BandRoom {
       const layer = this.state.band.layers[this.index];
       if (!layer.score) return;
       this.player.pause();
-      if (this.edit(layer.score, this.state.inputs[this.index]))
-        this.dialog.close();
+      const item = this.info.instruments[layer.patch];
+      const part =
+        item.group === "국악" && !item.drum
+          ? { ...layer.score, instrument: layer.patch }
+          : layer.score;
+      if (this.edit(part, this.state.inputs[this.index])) this.close();
     };
     $("bandRemove").onclick = () => this.remove();
     $("bandDuplicate").onclick = () => this.duplicate();
     $("bandMain").onclick = () => {
       const { band, inputs } = promote(this.state, this.index);
-      this.apply(band, inputs, 0);
+      this.place(band, inputs, 0, this.auto ? readyToFill(band) : []);
     };
+  }
+  bindFiles() {
     $("bandFiles").onchange = () => {
       const picker = $("bandFiles");
       const files = [...picker.files];
       picker.value = "";
-      if (files.length) this.import(files, this.intent);
+      const selected = this.picking;
+      this.picking = null;
+      if (files.length && this.state === selected?.state)
+        this.import(files, selected.intent, selected.target);
     };
+    $("bandFiles").oncancel = () => {
+      this.picking = null;
+    };
+
+    const marker = () => this.dialog.querySelector(".dropHere");
+    const clear = () => marker()?.classList.remove("dropHere");
+    const target = (e) => e.target.closest("#bandTracks > li");
+    this.dialog.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (this.busy || !e.dataTransfer.types.includes("Files")) return;
+      if (marker() !== target(e)) clear();
+      target(e)?.classList.add("dropHere");
+      e.dataTransfer.dropEffect = "copy";
+    });
+    this.dialog.addEventListener("dragleave", (e) => {
+      if (!e.relatedTarget || !marker()?.contains(e.relatedTarget)) clear();
+    });
     this.dialog.addEventListener("drop", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      document.body.classList.remove("over");
+      clear();
       const files = [...e.dataTransfer.files];
-      if (!this.busy && files.length)
-        this.import(files, this.state ? "add" : "load");
+      if (!this.state || this.busy || !files.length || !this.dialog.open)
+        return;
+      const row = target(e);
+      if (
+        row &&
+        files.length === 1 &&
+        !files[0].name.toLowerCase().endsWith(".band.json")
+      ) {
+        const i = +row.dataset.index;
+        this.select(i);
+        this.import(files, "replace", i);
+      } else this.drop(files);
     });
   }
+  drop(files) {
+    if (!files.length || !this.state || this.busy) return;
+    const isProject =
+      files.length === 1 && files[0].name.toLowerCase().endsWith(".band.json");
+    this.import(files, isProject ? "load" : "add");
+  }
+  guide(on) {
+    $("bandGuide").checked = $("recordAlong").checked = on;
+    $("bandGuideHint").hidden = !on;
+    press($("bandGuideToggle"), on);
+  }
+  showSettings(open, i = this.index) {
+    if (!this.state) return;
+    this.select(i);
+    this.details = open;
+    showDetail(this);
+    focusSettings(this, open);
+  }
+  get auto() {
+    return this.state?.band.accompany !== false;
+  }
+  mode(auto) {
+    if (this.auto === auto) return;
+    // A mode change is an undoable mix edit. Suspended parts keep all their
+    // settings and reappear unchanged when accompaniment is switched on.
+    const band = { ...this.state.band, accompany: auto };
+    this.place(
+      band,
+      this.state.inputs,
+      this.index,
+      auto ? readyToFill(band) : [],
+    );
+  }
+  resetSource(relink) {
+    const { band, inputs } = clearTake(this.state, this.index);
+    this.place(band, inputs, this.index, relink ? [this.index] : []);
+  }
+  snapshotSetup() {
+    const { state, saved, history, index, details, rhythmChoice } = this;
+    return { state, saved, history, index, details, rhythmChoice };
+  }
+  restoreSetup(previous) {
+    this.clearAudio();
+    this.guide(false);
+    Object.assign(this, previous);
+    this.exampleStart = this.exampleState = null;
+    $("bandNotice").hidden = true;
+    $("bandInclude").checked = $("bandOriginal").checked = false;
+    this.draw();
+    window.scrollTo(0, 0);
+  }
+  useInstruments() {
+    const previous = this.lesson.pristine
+      ? this.lesson.previous
+      : this.exampleState === this.state
+        ? this.exampleStart
+        : null;
+    if (!previous) return;
+    const layers = this.state.band.layers.map((p, i) => blank(p.patch, i));
+    const next = { ...previous.state.band, layers };
+    this.run("악기만 가져오고 있어요", async (signal) => {
+      const data = await this.validate(next, [], signal);
+      signal.throwIfAborted();
+      this.lesson.detach();
+      this.restoreSetup(previous);
+      await this.accept(data, [], signal);
+      this.details = false;
+      showDetail(this);
+      $("bandRecord").focus({ preventScroll: true });
+      this.notice.show(
+        "예시를 비웠어요. 원하는 악기 줄에서 녹음하거나 파일을 넣어 보세요.",
+      );
+    });
+  }
+  demo(twelve) {
+    if (!this.state || hasInput(this.state.band)) return;
+    this.player.open();
+    this.run("바람길 예시를 열고 있어요", async (signal) => {
+      const take = await example(signal);
+      const { band, inputs } = putTake(newSession(12), 0, take);
+      const data = twelve
+        ? await this.validate(band, readyToFill(band), signal)
+        : await parse(
+            "band/recommend",
+            { score: take.score, chooseLead: true },
+            signal,
+          );
+      signal.throwIfAborted();
+      const previous = this.snapshotSetup();
+      this.history = new EditHistory(20);
+      await this.accept(data, inputs, signal, { fresh: true, saved: true });
+      this.exampleStart = previous;
+      this.exampleState = this.state;
+      this.status();
+    });
+  }
+  close() {
+    if (!this.dialog.open) return;
+    this.release();
+    this.dialog.close();
+    $("soloRoom").hidden = false;
+    $("band").removeAttribute("aria-current");
+    $("bandClose").setAttribute("aria-current", "page");
+    document.title =
+      (this.current()?.score.title || "허밍 독주") + " · 소리이음";
+    window.scrollTo(0, 0);
+  }
   get dirty() {
-    return pending(this.state, this.saved, this.title.read());
+    return (
+      !this.lesson.pristine &&
+      pending(this.state, this.saved, this.title.read())
+    );
   }
   leave() {
     return (
@@ -223,25 +473,39 @@ export class BandRoom {
   show(loading = false) {
     if (this.dialog.open) return;
     this.session = new AbortController();
-    this.dialog.showModal();
+    $("soloRoom").hidden = true;
+    $("bandClose").removeAttribute("aria-current");
+    $("band").setAttribute("aria-current", "page");
+    this.dialog.show();
     $("bandFiles").value = "";
-    this.dialog.scrollTop = 0;
+    window.scrollTo(0, 0);
+    const existing = this.current();
+    const firstVisit = !this.state;
+    if (!this.state) this.reset(newSession(), true);
     this.draw();
     if (loading) return;
-    const existing = this.current();
-    if (!this.state && existing) {
+    if (firstVisit && existing) {
       this.run("주선율에 어울리는 편성을 찾고 있어요", (signal) =>
         this.start(existing, signal, false),
       );
-    } else if (this.state) this.rebuild(false);
+    } else if (!this.info) {
+      this.prepare();
+    } else if (playable(this.state)) this.rebuild(false);
+  }
+  prepare() {
+    $("bandConnection").hidden = true;
+    $("bandNotice").hidden = true;
+    return this.run("악기 목록을 준비하고 있어요", () => this.draw());
   }
   clearAudio(retain = false) {
     if (!retain) this.buffers.clear();
+    this.single.stop();
     this.clip.stop();
     this.preview.cancel();
     this.player.clear();
     this.waitPlay = false;
     this.ready = this.rendering = false;
+    if (this.lesson?.active) this.lesson.show();
     $("bandProgress").textContent = "";
     $("bandLoop").disabled =
       $("bandSeek").disabled =
@@ -250,7 +514,9 @@ export class BandRoom {
     press($("bandLoop"), false);
   }
   release() {
+    this.picking = null;
     this.session?.abort();
+    this.guide(false);
     this.finishFader();
     this.clearAudio();
     this.block("");
@@ -270,12 +536,14 @@ export class BandRoom {
       $("bandSave").disabled =
         this.busy;
     $("bandBusy").hidden = !message;
+    this.dialog.setAttribute("aria-busy", String(this.busy));
     $("bandBusy").textContent = message;
   }
   async run(message, task) {
     const signal = this.session?.signal;
     if (!signal || signal.aborted || this.busy || !this.dialog.open) return;
     this.finishFader();
+    this.single.stop();
     this.clip.stop();
     this.waitPlay = false;
     this.player.pause();
@@ -285,22 +553,33 @@ export class BandRoom {
         const info = await parse("band/info", null, signal);
         signal.throwIfAborted();
         this.info = info;
+        $("bandConnection").hidden = true;
         $("bandPalette").options[1].disabled = !info.orchestra;
       }
       await task(signal);
     } catch (error) {
       if (!signal.aborted) {
         this.draw();
+        if (!this.info) $("bandConnection").hidden = false;
         this.fail(error);
-        if (this.state && !this.ready && !this.rendering) this.rebuild(false);
+        if (
+          this.state &&
+          playable(this.state) &&
+          !this.ready &&
+          !this.rendering
+        )
+          this.rebuild(false);
       }
     } finally {
       if (!signal.aborted) this.block("");
     }
   }
   reset(state, saved = false) {
+    this.exampleStart = this.exampleState = null;
     this.clearAudio();
     this.history.clear();
+    this.details = false;
+    this.guide(false);
     this.state = state;
     this.index = 0;
     this.saved = saved ? JSON.stringify(state.band) : "";
@@ -313,13 +592,16 @@ export class BandRoom {
     data,
     inputs,
     signal,
-    { fresh = false, saved = false, index = 0 } = {},
+    { fresh = false, saved = false, index = 0, lesson = false } = {},
   ) {
     signal.throwIfAborted();
+    if (!lesson) this.lesson.detach();
     const { band, ...meta } = data;
     const state = { band, meta, inputs: fitInputs(inputs, band.layers.length) };
-    if (fresh) this.reset(state, saved);
-    else {
+    if (fresh) {
+      this.reset(state, saved);
+      window.scrollTo(0, 0);
+    } else {
       this.history.remember(this.state);
       if (state.inputs[0] !== this.state.inputs[0])
         $("bandInclude").checked = $("bandOriginal").checked = false;
@@ -343,9 +625,27 @@ export class BandRoom {
       await this.accept(data, inputs, signal, { fresh: true, saved: true });
     });
   }
-  async commit(band, inputs, index, signal) {
-    const data = await parse("band/check", { band }, signal);
-    await this.accept(data, inputs, signal, { index });
+  validate(band, fill, signal) {
+    if (!fill.length) return parse("band/check", { band }, signal);
+    const body = { band, fill };
+    if (!hasMelody(this.state.band) && band.layers[0].score?.rhythm === "none")
+      body.rhythm = "auto";
+    return parse("band/recommend", body, signal);
+  }
+  async commit(band, inputs, index, signal, fill = [], lesson = false) {
+    const data = await this.validate(band, fill, signal);
+    await this.accept(data, inputs, signal, { index, lesson });
+  }
+  place(band, inputs, index, fill, lesson = false) {
+    return this.run(
+      fill.length
+        ? "빈 줄에 반주를 채우고 있어요"
+        : "악기 구성을 확인하고 있어요",
+      (signal) =>
+        this.commit(band, inputs, index, signal, fill, lesson).then(() => {
+          if (lesson) this.lesson.resized();
+        }),
+    );
   }
   apply(band, inputs = this.state.inputs, index = this.index) {
     return this.run("트랙을 확인하고 있어요", (signal) =>
@@ -353,6 +653,9 @@ export class BandRoom {
     );
   }
   local(band) {
+    this.lesson.detach();
+    this.single.stop();
+    this.clip.stop();
     this.finishFader();
     this.history.remember(this.state);
     this.state = { ...this.state, band };
@@ -373,6 +676,8 @@ export class BandRoom {
     this.local(update(band, i, change));
   }
   fader(i, key, value) {
+    this.lesson.detach();
+    this.single.stop();
     this.clip.stop();
     if (!this.drag) this.drag = this.state;
     this.state = {
@@ -393,10 +698,12 @@ export class BandRoom {
     inspector(this);
   }
   undo(back) {
+    this.single.stop();
     this.clip.stop();
     this.finishFader();
     const next = this.history.move(back, this.state);
     if (!next) return;
+    this.lesson.detach();
     const same = next.meta === this.state.meta;
     if (next.inputs[0] !== this.state.inputs[0])
       $("bandInclude").checked = $("bandOriginal").checked = false;
@@ -422,6 +729,7 @@ export class BandRoom {
       );
       signal.throwIfAborted();
       this.rhythmChoice = null;
+
       await this.accept(answer, retainedInputs(this.state), signal);
       this.notice.show("직접 넣은 허밍과 고정한 악기는 그대로 유지했어요.");
     });
@@ -440,31 +748,35 @@ export class BandRoom {
   }
   add(patches) {
     const { band } = this.state;
-    const added = patches.map((key) => {
-      const item = this.info.instruments[key];
-      const beat = band.layers[0].score.rhythm;
-      const follows =
-        item.drum &&
-        beat !== "none" &&
-        (beat !== "free" || ["janggu", "jing", "snare", "swell"].includes(key));
-      return addLayer(key, follows ? "beat" : "mirror");
+    if (!patches.length) return;
+    const start = band.layers.length;
+    const added = patches.map((key, i) => ({
+      ...blank(key, start + i),
+      gain: 60,
+    }));
+    const next = { ...band, layers: band.layers.concat(added) };
+    const indices = this.auto
+      ? readyToFill(next).filter((i) => i >= start)
+      : [];
+    this.run("선택한 악기를 추가하고 있어요", async (signal) => {
+      const data = await this.validate(next, indices, signal);
+      // Explicit additions keep their instrument on the next recommendation.
+      for (const index of indices) data.band.layers[index].locked = true;
+      await this.accept(data, this.state.inputs, signal, { index: start });
     });
-    if (!added.length) return;
-    this.apply(
-      { ...band, layers: [...band.layers, ...added] },
-      this.state.inputs,
-      band.layers.length,
-    );
   }
   duplicate() {
     const { band, inputs } = this.state;
     const p = band.layers[this.index];
-    const next = {
-      ...p,
-      role: this.index ? p.role : "take",
-      solo: false,
-      locked: true,
-    };
+    const next =
+      p.role === "empty"
+        ? blank(p.patch, band.layers.length)
+        : {
+            ...p,
+            role: this.index ? p.role : "take",
+            solo: false,
+            locked: true,
+          };
     this.apply(
       { ...band, layers: [...band.layers, next] },
       [...inputs, inputs[this.index]],
@@ -481,31 +793,64 @@ export class BandRoom {
       this.index - 1,
     );
   }
-  replace(take, index, signal) {
-    const inputs = [...this.state.inputs];
-    const edited =
-      take.input === inputs[index] && !!this.state.band.layers[index].score;
-    inputs[index] = take.input;
-    return this.commit(
-      withTake(this.state.band, index, take.score, edited),
-      inputs,
-      index,
-      signal,
+  async replace(take, index, signal) {
+    const first = !hasMelody(this.state.band) && index === 0;
+    const patch = this.state.band.layers[index].patch;
+    const instrument = this.info.instruments[patch];
+    const { band, inputs } = putTake(this.state, index, take, this.info);
+    const fill = first && this.auto ? readyToFill(band) : [];
+    await this.commit(band, inputs, index, signal, fill);
+    const label = rowId(index) + " " + instrument.name;
+    this.notice.show(
+      label +
+        (index ? "에 별도 허밍을 넣었어요." : "에 주선율을 넣었어요.") +
+        (fill.length ? " 빈 " + fill.length + "줄에 반주를 배정했어요." : ""),
     );
   }
+  audition(index) {
+    this.waitPlay = false;
+    this.clip.stop();
+    if (this.single.source) return this.single.stop();
+    if (!this.ready || !this.player.rendered) return;
+    const buffer = this.player.rendered.output[index ? "t" + index : "lead"];
+    const events = this.state.meta.tracks[index];
+    if (!buffer || !events.length) return;
+    // Audition just this rendered instrument, without changing solo/mute,
+    // undo, the saved mix or the playhead of the full ensemble.
+    const start = Math.max(0, events[0][0] / 1000 - 0.08);
+    // Leave the instrument tail intact, then release the button. A short
+    // entry should not leave the listener waiting through the other parts.
+    const end =
+      Math.max(...events.map(([at, span]) => at + span)) / 1000 + 1.65;
+    this.single.start(buffer, start, end);
+    this.lesson.heard(index);
+  }
+  rowAction(index, action) {
+    if (this.busy || !this.state) return;
+    this.select(index);
+    if (action === "record") this.record(index);
+    else if (action === "file") this.pick("replace");
+    else if (action === "listen") this.audition(index);
+    else if (action === "raw") $("bandListen").click();
+  }
   pick(intent) {
+    this.single.stop();
     this.clip.stop();
     this.waitPlay = false;
     this.player.pause();
-    this.intent = intent;
+    this.picking = { intent, target: this.index, state: this.state };
     $("bandFiles").multiple = intent === "add" || intent === "start";
     $("bandFiles").click();
   }
-  import(files, intent) {
+  import(files, intent, target = this.index) {
     const fresh = intent === "start" || intent === "load";
-    if (fresh && !this.leave()) return;
-    const initial = fresh ? 0 : this.state.band.layers.length;
+    if (intent === "load" && !this.leave()) return;
+    const initial = fresh
+      ? 0
+      : this.state.band.layers.length - vacant(this.state.band).length;
     this.run("허밍 파일을 확인하고 있어요", async (signal) => {
+      if (intent === "replace")
+        checkSingle(this.state.band, target, files.length);
       if (files.length + initial > this.info.limit && intent !== "replace")
         throw Error("한 합주에 최대 12개 트랙까지 추가할 수 있어요.");
       const takes = [];
@@ -514,29 +859,57 @@ export class BandRoom {
           this.block(
             `허밍을 분석하고 있어요 · ${takes.length + 1} / ${files.length}`,
           );
-        const take = await readTake(file, this.detectionSettings(), signal);
+        const take = await readTake(
+          file,
+          this.detectionSettings(),
+          signal,
+        ).catch((error) => {
+          if (files.length < 2 || signal.aborted) throw error;
+          throw Error(
+            takes.length +
+              1 +
+              "번째 파일 ‘" +
+              file.name.slice(0, 64) +
+              "’ · " +
+              this.describeError(error),
+          );
+        });
         signal.throwIfAborted();
         if (take.project) {
-          if (!fresh || files.length !== 1)
+          if (
+            (!fresh && (intent === "replace" || hasInput(this.state.band))) ||
+            files.length !== 1
+          )
             throw Error("합주 프로젝트는 위쪽 ‘열기’에서 한 개씩 열어 주세요.");
+          if (intent !== "load" && !this.leave()) return;
           const { data, inputs } = await reopen(take.project, signal);
           await this.accept(data, inputs, signal, { fresh: true, saved: true });
           return;
         }
         takes.push(take);
       }
-      if (fresh && takes.length === 1)
+      if (intent === "load")
         await this.start(takes[0], signal, !!takes[0].suggestions);
-      else if (intent === "replace")
-        await this.replace(takes[0], this.index, signal);
+      else if (
+        intent === "replace" ||
+        (intent === "start" && takes.length === 1)
+      )
+        await this.replace(takes[0], intent === "replace" ? target : 0, signal);
       else {
-        const { band, inputs } = addTakes(fresh ? null : this.state, takes);
-        const answer = await parse("band/check", { band }, signal);
-        await this.accept(answer, inputs, signal, { fresh, index: initial });
-        if (fresh)
-          this.notice.show(
-            "첫 파일이 주선율이에요. 다른 트랙을 고르고 ‘주선율로’를 눌러 바꿀 수 있어요.",
-          );
+        const proposed =
+          takes.length > 1 || replaceBacking(this.state.band)
+            ? await mapFiles(this, takes, files, signal)
+            : fillVacancies(this.state, takes, this.info);
+        signal.throwIfAborted();
+        if (!proposed) return;
+        const { band, inputs, index } = proposed;
+        const fill =
+          band.accompany && !hasMelody(this.state.band)
+            ? readyToFill(band)
+            : [];
+        this.block("선택한 악기에 허밍을 넣고 있어요");
+        await this.commit(band, inputs, index, signal, fill);
+        this.notice.show(takes.length + "개 허밍을 악기별로 넣었어요.");
       }
       if (takes.some((t) => t.clipped))
         this.notice.show(
@@ -546,23 +919,41 @@ export class BandRoom {
     });
   }
   record(index) {
+    if (this.lesson.active) return;
+    this.single.stop();
     this.clip.stop();
     const before = this.state;
-    const source = before?.band.layers[index];
-    const guide =
-      this.ready && $("bandGuide").checked && before?.band.layers.length > 1;
-    const name = source ? this.info.instruments[source.patch].name : "주선율";
+    const source = before.band.layers[index];
+    const canGuide =
+      this.ready &&
+      before.meta.tracks.some((part, i) => i !== index && part.length);
+    let guide = false;
+    const name = this.info.instruments[source.patch].name;
     const signal = this.session.signal;
     this.player.pause();
     this.waitPlay = false;
-    if (guide) this.player.open();
-    $("liveInstrument").value = source?.score?.instrument || "gayageum";
+    if (canGuide) this.player.open();
+    const available = [...$("liveInstrument").options].some(
+      (o) => o.value === source.patch,
+    );
+    $("liveInstrument").value = available ? source.patch : "gayageum";
     this.mic.open({
-      title: name + " 허밍 녹음",
-      tip: guide
-        ? "다른 트랙이 재생 중이에요. 이어폰을 사용하세요."
-        : name + " 트랙에서 연주할 가락을 불러 주세요.",
+      title: rowId(index) + " " + name + " 허밍 녹음",
+      target:
+        (index
+          ? "이 악기 한 줄에만 넣어요."
+          : "다른 악기가 따라올 주선율이에요.") +
+        (source.score ? " 새 녹음이 끝나면 이 줄의 허밍을 교체해요." : ""),
+      canGuide,
+      monitor: available,
+      finishLabel: "이 줄에 넣기",
+      tip: name + "에서 연주할 가락을 불러 주세요.",
+      file: () => {
+        if (!signal.aborted && this.state === before)
+          this.rowAction(index, "file");
+      },
       onStart: () => {
+        guide = canGuide && $("recordAlong").checked;
         if (!guide || signal.aborted) return;
         this.player.loop = null;
         press($("bandLoop"), false);
@@ -586,8 +977,7 @@ export class BandRoom {
             this.detectionSettings(),
             current,
           );
-          if (before) await this.replace(take, index, current);
-          else await this.start(take, current);
+          await this.replace(take, index, current);
           if (input.interrupted)
             this.notice.show(
               "마이크가 끊기기 전까지의 허밍만 사용했어요.",
@@ -603,21 +993,34 @@ export class BandRoom {
     if (!this.state) return;
     const voice =
       guide === -1 && !!this.state.inputs[0] && $("bandOriginal").checked;
-    const { mix, pan } = levels(this.state.band.layers, guide, voice);
+    const { mix, pan } = levels(
+      this.state.band.layers,
+      guide,
+      voice,
+      this.auto,
+    );
     this.player.mode = voice ? "blend" : "music";
     this.player.updatePan(pan);
     this.player.updateMix(mix);
   }
   rebuild(play) {
+    if (!playable(this.state)) {
+      this.clearAudio();
+      $("bandClock").textContent = time(0);
+      return;
+    }
     const at = this.player.position();
     const loop = Boolean(this.player.loop);
     this.clearAudio(true);
     this.waitPlay = play;
     this.rendering = true;
+    reflectTracks(this);
     $("bandProgress").textContent = "준비 중";
     const { band, inputs } = this.state;
     const missing = band.layers.some(
-      (p) => !this.info.instruments[p.patch].ready,
+      (p, i) =>
+        this.state.meta.tracks[i].length &&
+        !this.info.instruments[p.patch].ready,
     );
     if (missing) {
       this.rendering = false;
@@ -649,7 +1052,7 @@ export class BandRoom {
         const info = this.player.load(
           data,
           inputs[0],
-          levels(this.state.band.layers).mix,
+          levels(this.state.band.layers, -1, false, this.auto).mix,
           this.buffers,
         );
         // Replace, never accumulate: at most the current twelve tracks.
@@ -672,6 +1075,8 @@ export class BandRoom {
           $("bandGuide").disabled =
             false;
         $("bandProgress").textContent = "";
+        reflectTracks(this);
+        if (this.lesson.active) this.lesson.show();
         if (this.waitPlay && !this.busy && !this.mic.dialog.open)
           this.player.begin();
         this.waitPlay = false;
@@ -681,6 +1086,7 @@ export class BandRoom {
     );
   }
   play() {
+    this.single.stop();
     this.clip.stop();
     this.player.open();
     if (this.player.active) this.player.pause();
@@ -691,8 +1097,9 @@ export class BandRoom {
     } else this.rebuild(true);
   }
   select(i) {
-    this.clip.stop();
     if (this.index === i) return;
+    this.single.stop();
+    this.clip.stop();
     this.index = i;
     reflectTracks(this);
     inspector(this);
@@ -710,41 +1117,58 @@ export class BandRoom {
   }
   status() {
     this.notice.refresh();
+    if (this.dialog.open)
+      document.title =
+        (this.state && hasInput(this.state.band)
+          ? this.state.band.title + " · "
+          : "") + "악기별 합주 · 소리이음";
     $("band").classList.toggle("pending", this.dirty);
-    $("bandState").textContent = this.state
-      ? this.dirty
-        ? "미저장"
-        : "저장됨"
-      : "";
+    $("bandUse").hidden =
+      !this.exampleStart || this.exampleState !== this.state;
+    $("bandClear").lastChild.textContent = this.exampleStart
+      ? "예시 닫기"
+      : "새 합주";
+    $("bandClear").title = this.exampleStart
+      ? "예시를 열기 전 편성으로 돌아가기"
+      : "새 합주";
+    $("bandState").textContent = this.lesson.active
+      ? "따라 하기"
+      : this.exampleState === this.state && !this.dirty
+        ? "예시"
+        : this.state && (hasInput(this.state.band) || this.dirty)
+          ? this.dirty
+            ? "미저장"
+            : "저장됨"
+          : "";
     $("bandUndo").disabled = !this.history.canUndo;
     $("bandRedo").disabled = !this.history.canRedo;
   }
   draw() {
-    $("bandBoard").hidden = $("bandSave").hidden = !this.state;
-    $("bandWelcome").hidden = !!this.state;
-    this.dialog.classList.toggle("full", !!this.state);
-    if (this.state) {
-      const { band, meta } = this.state;
-      const lead = band.layers[0];
-      this.title.sync(band.title);
-      $("bandRhythm").value = this.rhythmChoice ?? lead.score.rhythm;
-      $("bandChooseLead").disabled = lead.locked;
-      if (lead.locked) $("bandChooseLead").checked = false;
-      $("bandFocus").checked = band.foreground;
-      $("bandCredits").textContent = meta.credit;
-      $("bandSummary").textContent =
-        this.info.instruments[lead.patch].name +
-        " 중심 · " +
-        lead.score.bpm +
-        " BPM · " +
-        meta.tracks.filter((p) => p.length).length +
-        "개 트랙 연주. 별도 허밍과 고정 트랙은 유지해요.";
-      drawTracks(this);
-      reflectTracks(this);
-      inspector(this);
-      this.include();
-      $("bandEnd").textContent = time((meta.duration + 1650) / 1000);
+    $("bandBring").hidden = !this.current();
+    $("bandBoard").hidden = !this.info;
+    if (!this.info || !this.state) {
+      this.status();
+      return;
     }
+    const { band, meta } = this.state;
+    const lead = band.layers[0];
+    this.title.sync(band.title);
+    $("bandRhythm").value = this.rhythmChoice ?? lead.score?.rhythm ?? "auto";
+    $("bandChooseLead").disabled = lead.locked;
+    if (lead.locked) $("bandChooseLead").checked = false;
+    $("bandFocus").checked = band.foreground;
+    $("bandCredits").textContent = meta.credit;
+    $("bandSummary").textContent = lead.score
+      ? "녹음한 허밍과 고정한 악기는 남기고, 나머지 악기와 역할을 다시 골라요."
+      : "";
+    drawHeader(this);
+    drawTracks(this);
+    reflectTracks(this);
+    inspector(this);
+    updateMode(this);
+    this.include();
+    if (this.lesson.active) this.lesson.show();
+    $("bandEnd").textContent = time((meta.duration + 1650) / 1000);
     this.status();
   }
   save(kind) {

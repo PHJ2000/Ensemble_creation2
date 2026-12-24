@@ -78,6 +78,13 @@ export class Microphone {
       this.chosen = $("device").value;
       this.setup();
     };
+    $("recordFile").onclick = () => {
+      if (this.recording || !this.options?.file) return;
+      const openFile = this.options.file;
+      this.close();
+      this.dialog.close();
+      openFile();
+    };
     $("start").onclick = () => (this.recording ? this.finish() : this.begin());
     this.dialog.addEventListener("keydown", (e) => {
       if (
@@ -116,6 +123,13 @@ export class Microphone {
   open(options = {}) {
     this.options = options;
     $("recordTitle").textContent = options.title || "허밍 녹음";
+    $("recordTarget").hidden = !options.target;
+    $("recordContext").textContent = options.target || "";
+    $("recordAlongLabel").hidden = !options.canGuide;
+    $("recordAlong").disabled = false;
+    $("liveRow").hidden = !!options.target;
+    $("monitor").closest("label").hidden = options.monitor === false;
+    $("monitorInfo").hidden = options.monitor === false;
     $("monitor").checked = false;
     $("monitorInfo").textContent = "스피커에서는 소리가 다시 녹음될 수 있어요.";
     this.dialog.showModal();
@@ -141,6 +155,8 @@ export class Microphone {
   async setup() {
     this.close();
     const id = this.id;
+    $("recordFile").hidden = true;
+    $("recordAlong").disabled = false;
     $("micDisplay").classList.remove("rec");
     $("start").classList.remove("stop");
     $("start").textContent = "녹음 시작";
@@ -283,6 +299,11 @@ export class Microphone {
   failed(text) {
     this.close();
     this.chosen = "";
+    $("recordFile").hidden = !this.options?.file;
+    $("micDisplay").classList.remove("rec");
+    $("start").classList.remove("stop");
+    $("start").textContent = "녹음 시작";
+    icon($("start"), "mic");
     $("micState").textContent = "입력을 확인해 주세요";
     $("micTip").textContent = text;
     $("start").disabled = true;
@@ -296,13 +317,14 @@ export class Microphone {
     this.count = 0;
     this.blocks = [];
     this.recording = true;
+    $("recordAlong").disabled = true;
     this.options?.onStart?.();
     $("device").disabled = true;
     $("micDisplay").classList.add("rec");
     $("micTip").textContent =
       this.options?.tip || "반주 없이 불러 주세요. 마치면 국악기로 연주해요.";
     $("start").classList.add("stop");
-    $("start").textContent = "마치고 연주";
+    $("start").textContent = this.options?.finishLabel || "마치고 연주";
     icon($("start"), "stop");
     $("micState").textContent = "녹음 중";
     this.limit = setTimeout(() => this.finish(), 30500);
@@ -330,7 +352,7 @@ export class Microphone {
     if (peak > 0.009) {
       if (now - this.lastSound > 2200)
         $("micTip").textContent = this.recording
-          ? "좋아요. 한 소절이 끝나면 마치고 연주를 누르세요."
+          ? "좋아요. 한 소절이 끝나면 아래 버튼을 누르세요."
           : "소리가 들어와요. 준비되면 녹음을 시작하세요.";
       this.lastSound = now;
     }

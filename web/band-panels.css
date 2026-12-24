@@ -1,0 +1,600 @@
+/* Arrangement, source selection and track settings. */
+.bandArrange {
+  padding: 14px 15px;
+  margin-top: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: #f7f9f6;
+}
+.bandChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
+
+.bandArrange .row {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.bandArrange strong {
+  font-size: 0.92rem;
+  margin-right: auto;
+}
+.bandArrange select {
+  font-size: 0.85rem;
+  min-height: 35px;
+  padding-left: 8px;
+}
+.bandArrange label,
+#bandProtection,
+#bandGuideLabel,
+#bandIncludeRow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--sub);
+  font-size: 0.85rem;
+  margin: 11px 0 5px;
+}
+.bandArrange p,
+.bandFoot p,
+.bandInspector p {
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+#bandSelected {
+  font-size: 1.08rem;
+  font-weight: 750;
+  word-break: break-word;
+  margin: 0;
+}
+.bandPair {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bandPair label {
+  font-size: 0.8rem;
+  color: var(--sub);
+  display: block;
+}
+.bandPair select,
+.bandPair input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  font-size: 0.86rem;
+  margin-top: 5px;
+  min-height: 35px;
+}
+.bandPair output {
+  float: right;
+  color: var(--pine);
+}
+#bandPan {
+  display: block;
+  width: 100%;
+  margin: 5px 0 0;
+}
+.bandTake {
+  background: #f0f5f1;
+  border-radius: 10px;
+  padding: 13px;
+  overflow-wrap: anywhere;
+}
+.bandSourceLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bandSourceLine b {
+  flex: 1 1 92px;
+}
+#bandListen {
+  min-height: 30px;
+  padding: 0 8px;
+}
+#bandListen[aria-pressed="true"] {
+  background: var(--forest, #0f4a43);
+  color: white;
+}
+.bandTake b {
+  font-size: 0.92rem;
+}
+.bandTake p {
+  margin: 3px 0 12px;
+}
+.bandTake button {
+  font-size: 0.82rem;
+  padding: 0 5px;
+  gap: 5px;
+}
+#bandGuideLabel {
+  margin-bottom: 9px;
+}
+#bandSaveStem {
+  width: 100%;
+}
+.bandFoot {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-top: 13px;
+  color: var(--sub);
+  font-size: 0.83rem;
+}
+.bandFoot details[open] {
+  width: 100%;
+}
+#bandCredits {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+}
+
+/* Loading and save feedback. */
+#bandBusy,
+#bandNotice {
+  z-index: 5;
+  border-radius: 10px;
+  padding: 11px 14px;
+  color: white;
+  font-size: 0.9rem;
+  background: #194942;
+}
+#bandNotice.problem {
+  background: #8a412a;
+}
+#bandBusy:not([hidden]) + #bandNotice {
+  display: none;
+}
+#bandNotice button {
+  color: var(--ink);
+  margin: 5px 6px 0 0;
+}
+
+/* Instrument selection. */
+#bandConnection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  margin-top: 16px;
+}
+#bandSearch {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  margin: 0 0 13px;
+  border: 1px solid #b7cfc5;
+  border-radius: 8px;
+  font-size: 0.93rem;
+}
+#noInstruments {
+  padding: 20px 0;
+  text-align: center;
+  color: var(--sub);
+}
+#bandPicker {
+  width: min(865px, 95vw);
+  background: #fbfcf9;
+  max-height: 94dvh;
+  padding: 23px;
+}
+#bandPickHint {
+  margin: 0 0 14px;
+  line-height: 1.6;
+  font-size: 0.87rem;
+  color: var(--sub);
+}
+#bandPicker .dialogTitle {
+  position: sticky;
+  top: -24px;
+  padding: 12px 0;
+  margin-top: -10px;
+  margin-bottom: 5px;
+  background: #fbfcf9;
+  z-index: 1;
+  justify-content: space-between;
+}
+#bandPicker fieldset {
+  margin: 0;
+  padding: 9px 0 16px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  border: 0;
+  min-width: 0;
+}
+#bandPicker legend {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--sub);
+}
+#bandPicker label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  font-size: 0.85rem;
+  padding: 9px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  background: white;
+}
+#bandPicker label:has(:checked) {
+  color: var(--forest);
+  background: var(--foam);
+  border-color: #367366;
+}
+#bandPicker label:has(:disabled) {
+  opacity: 0.55;
+}
+#bandPicker .bandLine {
+  position: sticky;
+  bottom: -23px;
+  padding-block: 10px;
+  flex-wrap: wrap;
+  background: #fbfcf9;
+  font-size: 0.88rem;
+}
+.bandArrange select {
+  width: auto;
+}
+.bandArrange .row {
+  justify-content: flex-start;
+}
+.bandLine {
+  justify-content: space-between;
+}
+#bandPicker .instrumentMark {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--pine);
+}
+#bandPicked {
+  gap: 5px;
+  margin-bottom: 15px;
+  flex-wrap: wrap;
+}
+#bandPicked button {
+  background: #e9f4ed;
+  min-height: 28px;
+  font-size: 0.81rem;
+  padding: 0 8px;
+  gap: 3px;
+  border-radius: 7px;
+}
+#bandPicked button:first-child {
+  color: #963922;
+  background: transparent;
+}
+#bandPicked button svg {
+  width: 14px;
+  height: 14px;
+}
+#bandPicker .bandLine button {
+  margin-left: auto;
+}
+
+/* Inline settings for the selected instrument. */
+#bandDetail {
+  grid-column: 1/-1;
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: minmax(270px, 1.15fr) 1fr minmax(259px, 1fr);
+  gap: 8px 22px;
+  align-items: center;
+  min-width: 0;
+  padding: 14px 18px;
+  background: white;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+}
+#bandDetail:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 3px;
+}
+#bandDetail .bandLine {
+  grid-column: 1/-1;
+  margin: 0;
+}
+#bandSelected {
+  margin-right: auto;
+}
+#bandDetail .bandTake {
+  grid-row: 2/6;
+  grid-column: 1;
+  align-self: stretch;
+}
+#bandDetail .bandPair button {
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 0.84rem;
+}
+#bandDetail .bandPair label {
+  min-width: 0;
+}
+#bandDetail #bandReturn {
+  order: 3;
+}
+#bandRemove {
+  color: #983718;
+}
+#bandDetail.noTake .bandMore {
+  grid-column: 3;
+}
+#bandDetail.noTake :is(.resetSource, .bandPair:last-child:not(.bandTake *)) {
+  display: none;
+}
+#recordTarget {
+  background: #eef5f1;
+  border-radius: 10px;
+  padding: 12px 15px;
+  margin-bottom: 16px;
+  font-size: 0.89rem;
+}
+#recordAlongLabel {
+  display: flex;
+  align-items: center;
+  margin-top: 7px;
+}
+#bandBusy,
+#bandNotice {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(700px, 94vw);
+  margin: 0;
+  bottom: 18px;
+  box-shadow: 0 5px 22px #15302721;
+  overflow-wrap: anywhere;
+}
+#bandBusy::before {
+  content: "";
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.6em;
+  vertical-align: -0.07em;
+  border-radius: 50%;
+  border: 2px solid #ffffff60;
+  border-top-color: white;
+  animation: turn 0.95s infinite linear;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+/* File mapping and microphone fallback. */
+body:has(#bandMapping[open]) #bandBusy {
+  display: none;
+}
+#bandMapping {
+  width: min(684px, 95vw);
+  padding: 20px 23px;
+  max-height: 93dvh;
+}
+#bandMapping .dialogTitle {
+  justify-content: space-between;
+}
+#bandMapping .dialogTitle button {
+  margin: 0;
+}
+#mapTabs {
+  width: fit-content;
+}
+#mapNote {
+  margin: 12px 0 16px;
+  font-size: 0.89rem;
+}
+#mapRows {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+#mapRows li {
+  display: grid;
+  grid-template-columns: 1fr 110px 165px;
+  align-items: center;
+  gap: 12px;
+  padding-block: 9px;
+  border-top: 1px solid var(--line);
+}
+#mapRows li > div {
+  min-width: 0;
+}
+#mapRows b,
+#mapRows small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+#mapRows b {
+  font-size: 0.92rem;
+}
+#mapRows small {
+  color: var(--sub);
+  font-size: 0.82rem;
+}
+#mapRows select {
+  font-size: 0.89rem;
+}
+.mapFoot {
+  position: sticky;
+  bottom: -20px;
+  background: #fff;
+  margin-top: 8px;
+  padding-block: 10px 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+#mapCount {
+  margin-right: auto;
+  font-size: 0.86rem;
+  color: var(--sub);
+}
+@media (max-width: 600px) {
+  #bandMapping {
+    padding: 14px;
+  }
+  #mapTabs button {
+    font-size: 0.8rem;
+    padding: 0 7px;
+  }
+  #mapRows li {
+    grid-template-columns: minmax(93px, 0.76fr) minmax(125px, 1fr);
+    gap: 7px;
+  }
+  #mapRows li > div {
+    grid-column: 1/-1;
+  }
+  #mapRows select {
+    font-size: 0.83rem;
+    padding: 0 5px;
+  }
+  #mapCount {
+    width: 100%;
+  }
+  .mapFoot {
+    justify-content: flex-end;
+    bottom: -14px;
+  }
+}
+
+@media (min-width: 601px) {
+  #mapRows:has(li:nth-child(9)) li {
+    padding-block: 3px;
+  }
+  #mapRows:has(li:nth-child(9)) select {
+    min-height: 34px;
+  }
+}
+@media (max-height: 780px) {
+  #record {
+    max-height: 96dvh;
+    padding: 14px 17px;
+  }
+  #record .dialogTitle,
+  #recordTarget {
+    margin-bottom: 8px;
+  }
+  #record .actions {
+    margin-top: 10px;
+  }
+  #record #micDisplay {
+    margin: 10px 0;
+    padding: 10px;
+  }
+  #record #inputGraph {
+    height: 45px;
+  }
+}
+
+/* The guide highlights real controls. */
+.takeActions:has(.lessonSample) .rowmic,
+.takeActions:has(.lessonSample) .rowfolder {
+  display: none;
+}
+.takeActions button.lessonSample {
+  background: #fff5df;
+  color: #803719;
+}
+#bandLesson {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: #fff6e3;
+  border: 1px solid #e8d5b4;
+  border-radius: 12px;
+  padding: 14px 19px;
+  margin-bottom: 14px;
+}
+#lessonCount {
+  font-size: 0.82rem;
+  font-weight: 720;
+  letter-spacing: 0.02em;
+  background: #f2e2bb;
+  color: #754423;
+  padding: 2px 9px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+#lessonTitle {
+  font-size: 1.045rem;
+  color: #422e1b;
+}
+#lessonHint {
+  font-size: 0.88rem;
+  color: #59442d;
+  margin-top: 4px;
+}
+.lessonButtons {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+#bandLesson[data-step="5"] {
+  flex-wrap: wrap;
+}
+#bandLesson[data-step="5"] .lessonButtons {
+  justify-content: flex-start;
+}
+.lessonButtons button {
+  min-height: 36px;
+  font-size: 0.89rem;
+}
+#bandDialog .lessonMark {
+  outline: 3px solid #da632d;
+  outline-offset: 2px;
+  border-radius: 7px;
+  position: relative;
+  z-index: 1;
+}
+#bandLesson:not([hidden]) ~ #bandBoard .bandFoot,
+#bandLesson:not([hidden]) ~ #bandBoard .bandArrange {
+  display: none;
+}
+@media (max-width: 900px) {
+  #bandLesson {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 15px;
+  }
+  #lessonTitle {
+    font-size: 0.99rem;
+  }
+  #lessonHint {
+    font-size: 0.83rem;
+  }
+  #bandLesson button {
+    font-size: 0.83rem;
+    padding: 0 10px;
+  }
+}
+/* During the lesson the four real actions stay visible without the export
+   controls pushing the highlighted row below the fold. */
+#bandLesson:not([hidden]) ~ #bandBoard :is(.bandBar, .trackActions, .bandModes),
+body:has(#bandDialog[open] #bandLesson:not([hidden]))
+  :is(#bandLoad, #bandSave, #bandState) {
+  display: none;
+}
+#bandLesson:not([hidden]) ~ #bandBoard .bandLegend {
+  border-radius: 12px 12px 0 0;
+}

@@ -45,8 +45,8 @@ def midi(plan, selected=None):
         program = None if layer.patch in PERCUSSION else PATCHES[layer.patch][2]
         desks[bus(i)] = (label, program, layer.gain, layer.pan)
     file = mido.MidiFile(type=1, ticks_per_beat=960, charset="utf8")
-    meter = RHYTHMS[band.lead.rhythm]
-    tempo = round(60_000_000 / band.lead.bpm * (2 / 3 if meter else 1))
+    meter = RHYTHMS[band.reference.rhythm]
+    tempo = round(60_000_000 / band.reference.bpm * (2 / 3 if meter else 1))
     meta = mido.MetaMessage
     end = _tracks(file, events, 0, tempo, plan.duration, False, desks=desks)
     add_track(
@@ -105,7 +105,11 @@ def export(take, kind, *, hum=None, level=0):
                 yield f"tracks/{name}.wav", stem(take, i)
                 yield f"midi/{name}.mid", midi(plan, [i])
             status = (
-                "쉼"
+                "허밍 대기"
+                if layer.role == "empty"
+                else "반주 꺼짐"
+                if not band.enabled(layer)
+                else "쉼"
                 if not plan.parts[i]
                 else "믹스 포함"
                 if i in band.audible

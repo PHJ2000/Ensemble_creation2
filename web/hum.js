@@ -979,7 +979,13 @@ window.addEventListener("dragleave", (e) => {
 window.addEventListener("drop", (e) => {
   e.preventDefault();
   document.body.classList.remove("over");
-  if (!document.querySelector("dialog[open]")) read(e.dataTransfer.files?.[0]);
+  if (
+    band.dialog.open &&
+    !document.querySelector("dialog[open]:not(#bandDialog)")
+  )
+    band.drop([...e.dataTransfer.files]);
+  else if (!document.querySelector("dialog[open]"))
+    read(e.dataTransfer.files?.[0]);
 });
 function help(credits) {
   $("heading").textContent = credits ? "국악기 음원 출처" : "소리이음 사용법";
@@ -1068,6 +1074,12 @@ window.addEventListener("keydown", (e) => {
   }
 });
 addDevices();
+if (location.pathname === "/hum") {
+  $("soloRoom").hidden = false;
+  $("band").removeAttribute("aria-current");
+  $("bandClose").setAttribute("aria-current", "page");
+  document.title = "소리이음 · 허밍 독주";
+} else openBand();
 parse("info")
   .then((info) => {
     const box = $("references");

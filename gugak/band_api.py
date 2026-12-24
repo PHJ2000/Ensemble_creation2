@@ -8,7 +8,7 @@ import struct
 from flask import Response, request
 
 from process_audio import AudioError, read_audio
-from studio.score import integer, obj
+from studio.score import ScoreError, integer, obj
 
 from . import band_export
 from .band import Band, options
@@ -55,8 +55,13 @@ def bind(api, bounded, body):
         if kind == "recommend":
             band = recommend(band, raw)
         plan = Plan.make(band)
+        band = plan.band
         if kind in ("check", "recommend"):
             return {"band": band.data(), **plan.describe()}
+        if kind != "project" and not band.reference:
+            raise ScoreError("먼저 악기 한 줄에 허밍을 넣어 주세요.")
+        if hum is not None and not band.lead:
+            raise ScoreError("주선율 허밍이 없어요.")
         if kind == "play":
             return Response(
                 preview(plan, raw.get("previous", [])),

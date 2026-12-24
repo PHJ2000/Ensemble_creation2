@@ -24,6 +24,7 @@ INSTRUMENTS = {
 }
 ROLES = {
     "lead": "주선율",
+    "empty": "허밍 대기",
     "take": "별도 허밍",
     "mirror": "같은 가락",
     "reply": "응답",
@@ -71,13 +72,15 @@ class Layer:
     locked: bool = False
     offset: int = 0
     sync: str = "raw"
+    # Original zero-based section and partition count for a shared phrase.
+    section: tuple[int, int] | None = None
 
     @classmethod
     def parse(cls, row, index):
         raw = obj(row)
         key = choice(raw.get("patch"), INSTRUMENTS, "악기")
         role = choice(raw.get("role"), ROLES, "트랙 역할")
-        if (index == 0) != (role == "lead"):
+        if role != "empty" and (index == 0) != (role == "lead"):
             raise ScoreError("첫 트랙만 주선율로 지정하세요.")
         if key in PERCUSSION and not index:
             raise ScoreError("주선율에는 음높이가 있는 악기를 골라 주세요.")
@@ -88,10 +91,25 @@ class Layer:
             score = Score.parse(score)
         elif score is not None:
             raise ScoreError("직접 녹음한 트랙은 별도 허밍으로 보관하세요.")
+        section = None
+        if role == "share" and raw.get("section") is not None:
+            part = raw["section"]
+            if not isinstance(part, (list, tuple)) or len(part) != 2:
+                raise ScoreError("구간 분담 위치를 확인하세요.")
+            count = integer(part[1], 1, MAX_LAYERS - 1, "분담 구간 수")
+            section = (integer(part[0], 0, count - 1, "분담 위치"), count)
         offset = integer(raw.get("offset", 0), -5000, 5000, "시작 이동")
         sync = choice(raw.get("sync", "raw"), SYNC, "시간 맞춤")
-        if (not index and offset) or (role != "take" and sync != "raw"):
+        if (offset and (not index or role == "empty")) or (
+            role != "take" and sync != "raw"
+        ):
             raise ScoreError("시간 맞춤은 별도 허밍 트랙에서만 사용할 수 있어요.")
+        if role == "empty" and (
+            raw.get("solo") or raw.get("mute") or raw.get("locked")
+        ):
+            raise ScoreError(
+                "빈 트랙에는 허밍을 넣은 뒤 음소거와 고정을 사용할 수 있어요."
+            )
         return cls(
             key,
             role,
@@ -103,6 +121,7 @@ class Layer:
             flag(raw.get("locked", False)),
             offset,
             sync,
+            section,
         )
 
     @property
@@ -161,19 +180,52 @@ class Band:
     space: int = 24
     foreground: bool = True
     version: str = VERSION
+    accompany: bool = True
 
     @property
     def lead(self):
         return self.layers[0].score
 
     @property
+    def reference(self):
+        # Recording can start on any row, even a drum. Keep its slot number
+        # and use its clock for export until a real melody arrives on row 1.
+        return next((layer.score for layer in self.layers if layer.score), None)
+
+    def enabled(self, layer):
+        return layer.role != "empty" and (self.accompany or layer.score is not None)
+
+    @property
     def audible(self):
-        solo = any(p.solo and not p.mute for p in self.layers)
-        return [i for i, p in enumerate(self.layers) if p.audible(solo)]
+        solo = any(self.enabled(p) and p.solo and not p.mute for p in self.layers)
+        return [
+            i for i, p in enumerate(self.layers) if self.enabled(p) and p.audible(solo)
+        ]
+
+    def partition(self):
+        """Keep each player's existing slice when a neighbour is replaced.
+
+        Repartition only when assigning a new shared role (including older
+        projects with no section metadata). Removing a player leaves a gap.
+        """
+        shared = [p for p in self.layers if p.role == "share"]
+        if all(p.section is not None for p in shared):
+            return self
+        parts = iter((i, len(shared)) for i in range(len(shared)))
+        layers = tuple(
+            replace(p, section=next(parts)) if p.role == "share" else p
+            for p in self.layers
+        )
+        return replace(self, layers=layers)
 
     def data(self):
         raw = asdict(self)
         raw["layers"] = list(raw["layers"])
+        for layer in raw["layers"]:
+            if layer["section"] is None:
+                del layer["section"]
+            else:
+                layer["section"] = list(layer["section"])
         return raw
 
     @classmethod
@@ -184,11 +236,19 @@ class Band:
         rows = raw.get("layers")
         if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_LAYERS:
             raise ScoreError(f"합주 트랙은 1~{MAX_LAYERS}개까지 사용할 수 있어요.")
+        layers = tuple(Layer.parse(row, i) for i, row in enumerate(rows))
+        if not layers[0].score and any(
+            p.role not in ("empty", "take") or p.sync != "raw" for p in layers
+        ):
+            raise ScoreError(
+                "주선율을 먼저 넣어야 반주와 시간 맞춤을 사용할 수 있어요."
+            )
         return cls(
             text(raw.get("title", "나의 합주"), 64, "합주 제목") or "나의 합주",
-            tuple(Layer.parse(row, i) for i, row in enumerate(rows)),
+            layers,
             integer(raw.get("space", 24), 0, 100, "울림"),
             flag(raw.get("foreground", True)),
+            accompany=flag(raw.get("accompany", True)),
         )
 
     @classmethod

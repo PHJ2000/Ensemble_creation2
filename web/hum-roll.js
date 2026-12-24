@@ -13,7 +13,12 @@ export class Ribbon {
     this.drag = null;
     this.coords = [];
     this.box = new ResizeObserver(() => {
-      if (this.score && this.sheet.clientWidth) this.draw();
+      // Re-entering this tab changes the scroll area. Avoid writing canvas
+      // dimensions inside the very same resize delivery (WebKit).
+      cancelAnimationFrame(this.resizeFrame);
+      this.resizeFrame = requestAnimationFrame(() => {
+        if (this.score && this.sheet.clientWidth) this.draw();
+      });
     });
     this.box.observe(this.sheet);
     this.canvas.addEventListener("pointerdown", (e) => this.down(e));
