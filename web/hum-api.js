@@ -1,7 +1,13 @@
-// A cancelled band render may still occupy one of the two local render slots.
-// The server returns 429 before starting work. Only retry the latest analysis
-// or preview, never a file export. Keep the request body stable while waiting.
+export const tunes = {
+  wind: ["바람길", "gayageum", "group", "gutgeori"],
+  ripple: ["잔물결", "haegeum", "solo", "none"],
+  spring: ["봄마중", "daegeum", "group", "semachi"],
+};
+
+// The server returns 429 before starting work. Only retry examples,
+// analysis and previews, never file exports. Keep the request body stable.
 const previews = new Set([
+  ...Object.keys(tunes).map((key) => "example/" + key),
   "play",
   "song/play",
   "band/play",
@@ -10,6 +16,38 @@ const previews = new Set([
   "band/recommend",
   "listen",
 ]);
+
+// Aborting fetch does not stop the local renderer. Until headers arrive,
+// keep one slot free for an edit or file open. Superseded edits waiting
+// here never reach the server, and the player never sees stale bytes.
+let pendingBand;
+async function fetchBandPreview(url, options) {
+  const { signal } = options;
+  while (pendingBand) {
+    await pendingBand.catch(() => {});
+    signal?.throwIfAborted();
+  }
+  const transport = new AbortController();
+  let limit;
+  // A lost response must not indefinitely hold up a newer selection.
+  const retire = () => {
+    limit = setTimeout(() => transport.abort(), 8000);
+  };
+  signal?.addEventListener("abort", retire, { once: true });
+  try {
+    pendingBand = fetch(url, { ...options, signal: transport.signal });
+    const response = await pendingBand;
+    if (signal?.aborted) {
+      transport.abort();
+      signal.throwIfAborted();
+    }
+    return response;
+  } finally {
+    pendingBand = undefined;
+    clearTimeout(limit);
+    signal?.removeEventListener("abort", retire);
+  }
+}
 
 export async function request(path, data, signal) {
   const binary = typeof Blob !== "undefined" && data instanceof Blob;
@@ -23,10 +61,11 @@ export async function request(path, data, signal) {
         signal,
       }
     : { signal };
+  const send = path === "band/play" ? fetchBandPreview : fetch;
   // 100 + 200 + ... + 1000 ms is a bounded 5.5-second wait even on a slow host.
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
-    const res = await fetch("/api/hum/" + path, options);
+    const res = await send("/api/hum/" + path, options);
     if (res.ok) return res;
     const message = await res.json().catch(() => ({}));
     if (res.status !== 429 || !previews.has(path) || attempt >= 10)
@@ -34,12 +73,6 @@ export async function request(path, data, signal) {
     await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 100));
   }
 }
-
-export const tunes = {
-  wind: ["바람길", "gayageum", "group", "gutgeori"],
-  ripple: ["잔물결", "haegeum", "solo", "none"],
-  spring: ["봄마중", "daegeum", "group", "semachi"],
-};
 
 export async function parse(...args) {
   return (await request(...args)).json();

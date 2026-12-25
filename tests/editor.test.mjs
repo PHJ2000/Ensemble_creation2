@@ -206,6 +206,73 @@ test("changing instruments ignores old bytes, canceled errors, and pending timer
   assert.deepEqual(results, ["last"]);
 });
 
+test("changing a lineup skips obsolete previews and leaves edits free to proceed", async (t) => {
+  const sent = [];
+  let answer;
+  const first = new AbortController(),
+    second = new AbortController();
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const { take } = JSON.parse(options.body);
+    sent.push(take);
+    if (take === 1)
+      await new Promise((resolve) => {
+        answer = resolve;
+      });
+    return { ok: true, take };
+  });
+  const one = request("band/play", { take: 1 }, first.signal);
+  first.abort();
+  const two = request("band/play", { take: 2 }, second.signal);
+  second.abort();
+  const latest = request("band/play", { take: 3 });
+  assert.equal((await request("band/check", { take: 4 })).take, 4);
+  assert.deepEqual(sent, [1, 4]);
+  answer();
+  await Promise.all([
+    assert.rejects(one, { name: "AbortError" }),
+    assert.rejects(two, { name: "AbortError" }),
+  ]);
+  assert.equal((await latest).take, 3);
+  assert.deepEqual(sent, [1, 4, 3]);
+});
+
+test("a stalled cancelled preview releases the latest request even without headers", async (t) => {
+  const first = new AbortController();
+  let expire;
+  t.mock.method(globalThis, "setTimeout", (fn) => {
+    expire = fn;
+  });
+  t.mock.method(globalThis, "fetch", async (_, { signal, body }) => {
+    if (JSON.parse(body).take === 1) {
+      await new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    }
+    return { ok: true };
+  });
+  const one = request("band/play", { take: 1 }, first.signal);
+  first.abort();
+  const next = request("band/play", { take: 2 });
+  expire();
+  await assert.rejects(one, { name: "AbortError" });
+  assert.ok((await next).ok);
+});
+
+test("a read-only example can open when the previous preview releases its slot", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "setTimeout", (resume) => queueMicrotask(resume));
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    assert.equal(options.method, undefined);
+    if (++calls === 1)
+      return { ok: false, status: 429, json: async () => ({ error: "busy" }) };
+    return { ok: true };
+  });
+  assert.ok((await request("example/wind")).ok);
+  assert.equal(calls, 2);
+});
+
 test("a busy renderer retries only the current preview, using the original request body", async (t) => {
   const delays = [],
     bodies = [];
