@@ -121,10 +121,11 @@ export class BandRoom {
         !this.state
       )
         return;
+      const seeking = e.target === $("bandSeek");
       if (
         e.code === "Escape" &&
         $("bandBoard").classList.contains("overview") &&
-        !e.target.closest("input,select")
+        (seeking || !e.target.closest("input,select"))
       ) {
         e.preventDefault();
         this.overview(false);
@@ -142,7 +143,11 @@ export class BandRoom {
         else this.pick("load");
         return;
       }
-      if (e.target.closest("input,select,textarea")) return;
+      if (
+        e.target.closest("input,select,textarea") &&
+        !(seeking && e.code === "Space")
+      )
+        return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
         e.preventDefault();
         this.undo(!e.shiftKey);

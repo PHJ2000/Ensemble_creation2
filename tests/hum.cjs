@@ -2750,6 +2750,11 @@ test("workspace: UI listens on one clock and shows twelve rows on a phone withou
 
 test("workspace: UI keyboard editing restores the instrument field and supports fine seeking", async (t) => {
   const p = await tracksPage(t);
+  await p.keyboard.press("Tab");
+  assert.ok(await p.isVisible("#bandStartMic:focus"));
+  await p.keyboard.press("Tab");
+  assert.ok(await p.isVisible("#bandStartFile:focus"));
+  assert.equal(await p.evaluate(() => window.micRequests), 0);
   const instrument = p.locator(track(3) + ".bandName select");
   await instrument.focus();
   await instrument.selectOption("yanggeum");
@@ -2764,13 +2769,23 @@ test("workspace: UI keyboard editing restores the instrument field and supports 
   await p.waitForSelector("#bandPlay:focus");
   await p.waitForSelector(".sounding");
   await p.keyboard.press("Enter");
+  await p.locator("#bandOverview").press("Enter");
+  assert.ok(await p.isVisible("#bandBoard.overview"));
   await p.locator(track(1) + ".bandChart").press("Enter");
   await p.waitForSelector("#bandSeek:focus");
+  await p.keyboard.press("Space");
+  await p.waitForSelector('#bandPlay[aria-label="일시정지"]');
+  await p.keyboard.press("Space");
+  await p.waitForSelector('#bandPlay[aria-label="합주 재생"]');
   await p.keyboard.press("Home");
   await p.keyboard.press("ArrowRight");
   await p.keyboard.press("Shift+ArrowLeft");
   assert.equal(await p.inputValue("#bandSeek"), "900");
   assert.equal(await p.getAttribute("#bandSeek", "aria-valuetext"), "0:00.9");
+  await p.keyboard.press("Escape");
+  assert.ok(await p.isVisible("#bandOverview:focus"));
+  assert.ok(await p.isHidden("#bandBoard.overview"));
+  assert.equal(await p.inputValue("#bandSeek"), "900");
   await p.locator("#bandClear").press("Enter");
   assert.equal(await instrument.inputValue(), "yanggeum");
   assert.equal(await p.evaluate(() => window.micRequests), 0);

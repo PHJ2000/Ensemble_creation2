@@ -127,7 +127,10 @@ body:has(#bandDialog[open]) .mast:has(#band.pending) #bandState {
   outline: 3px dashed var(--pine);
   outline-offset: -5px;
 }
+/* The dialog starts at the static heading while the input controls load.
+   The first Tab then reaches Record instead of skipping to the examples. */
 #bandHeading {
+  outline: none;
   font: 850 clamp(1.65rem, 2.45vw, 2.45rem)/1.4 var(--serif);
   letter-spacing: -0.065em;
   color: #143e36;
