@@ -1344,6 +1344,9 @@ export class BandRoom {
     this.status();
   }
   save(kind) {
+    // Ctrl+S can arrive before the title field's change event.
+    if (document.activeElement === $("bandTitle"))
+      $("bandTitle").dispatchEvent(new Event("change"));
     const state = this.state;
     const project = kind === "project" || kind === "private";
     if (

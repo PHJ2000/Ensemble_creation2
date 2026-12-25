@@ -2791,6 +2791,48 @@ test("workspace: UI keyboard editing restores the instrument field and supports 
   assert.equal(await p.evaluate(() => window.micRequests), 0);
 });
 
+test("workspace: UI saves the focused title and current mix locally even when the render slots are busy", async (t) => {
+  const p = await tracksPage(t);
+  await p.click("#bandFive");
+  await bandReady(p, 5, true);
+  await p.click("#bandPlay");
+  const attempts = [];
+  // A save must not race a previous preview for a worker, or duplicate a
+  // download on a retry. Keep the ordinary file free of all recordings.
+  await p.route("**/api/hum/band/**", (route) => {
+    attempts.push(route.request().url());
+    return route.fulfill({ status: 429, json: { error: "occupied" } });
+  });
+  await p.click(track(2) + '[data-key="mute"]');
+  await p.locator(track(3) + ".bandStrip input").press("End");
+  await p.fill("#bandTitle", "  새로운 합주  ");
+  const [file] = await Promise.all([
+    p.waitForEvent("download", { timeout: 6000 }),
+    p.keyboard.press("Control+s"),
+  ]);
+  assert.deepEqual(attempts, []);
+  // WebKit normalizes spaces to underscores in the suggested filename.
+  assert.match(file.suggestedFilename(), /^새로운[ _]합주\.band\.json$/);
+  assert.ok(await p.isVisible("#bandTitle:focus"));
+  const copy = JSON.parse(await readFile(await file.path()));
+  assert.equal(copy.title, "새로운 합주");
+  assert.equal(copy.layers[1].mute, true);
+  assert.equal(copy.layers[2].gain, 120);
+  assert.equal(copy.recordings, undefined);
+  assert.equal(copy.inputs, undefined);
+  assert.equal(copy.audio, undefined);
+  assert.equal(await p.textContent("#bandState"), "미저장");
+  await p.click("#bandNotice .confirm-save");
+  assert.equal(await p.textContent("#bandState"), "저장됨");
+  await p.unroute("**/api/hum/band/**");
+  await p.click("#bandClear");
+  await bandReady(p, 5);
+  await bandFile(p, "#bandLoad", documentFile("다시 열기.band.json", copy));
+  await bandReady(p, 5, true);
+  assert.ok(await p.isHidden("#bandReference"));
+  assert.deepEqual(JSON.parse(await bandDownload(p)), copy);
+});
+
 test("workspace: UI keeps undo, file import and the last instrument reachable on narrow screens", async (t) => {
   const p = await tracksPage(t, 320);
   await p.setViewportSize({ width: 320, height: 568 });

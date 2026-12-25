@@ -89,16 +89,28 @@ export async function reopen(project, signal) {
 
 export async function download(state, kind, index, include, signal) {
   const { band, inputs } = state;
-  if (kind === "private") {
-    // This separate user-requested file is assembled entirely in the browser.
-    const recordings = inputs.map((input) => input?.audio ?? null);
-    if (!recordings.some(Boolean)) throw Error("보관할 허밍 원음이 없어요.");
-    const copy = new Blob([JSON.stringify({ ...band, recordings })], {
-      type: "application/json",
-    });
-    if (copy.size > 24 * 1024 * 1024) throw Error("size");
+  if (kind === "project" || kind === "private") {
+    // The validated score and the mixer are already on the board. Saving
+    // them must not need a free audio worker. Only a private copy receives
+    // the separate in-memory recordings. Reopening still validates the file.
+    const keepAudio = kind === "private";
+    const recordings = keepAudio
+      ? inputs.map((input) => input?.audio ?? null)
+      : undefined;
+    if (keepAudio && !recordings.some(Boolean))
+      throw Error("보관할 허밍 원음이 없어요.");
+    const copy = new Blob(
+      [JSON.stringify({ ...band, recordings }), keepAudio ? "" : "\n"],
+      {
+        type: "application/json",
+      },
+    );
+    if (copy.size > (keepAudio ? 24 : 2) * 1024 * 1024) throw Error("size");
     signal.throwIfAborted();
-    return saveFile(copy, band.title + "-원음포함.band.json");
+    return saveFile(
+      copy,
+      band.title + (keepAudio ? "-원음포함" : "") + ".band.json",
+    );
   }
   const payload = { band, index };
   let body = payload;
@@ -120,7 +132,6 @@ export async function download(state, kind, index, include, signal) {
     pack: ".zip",
     stem: "-" + (index + 1) + "-" + band.layers[index].patch + ".wav",
     part: "-" + (index + 1) + "-" + band.layers[index].patch + ".mid",
-    project: ".band.json",
   };
   return saveFile(data, band.title + (suffix[kind] || "." + kind));
 }
