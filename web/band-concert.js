@@ -31,6 +31,15 @@ export class Concert {
       this.adjust();
     };
     $("concertSave").onclick = () => this.save();
+    $("concertRetry").onclick = () => {
+      if (!this.blob || !this.dialog.open) return;
+      this.status();
+      this.load(this.blob, {
+        position: this.next?.position || 0,
+        resume: true,
+      });
+      this.player.focus();
+    };
     // Some native players toggle on keydown, others on keyup or neither.
     // Handle one press here before either reaches the built-in controls.
     const space = (event) => {
@@ -90,6 +99,7 @@ export class Concert {
       "concertExample",
       "concertLevel",
       "concertReset",
+      "concertRetry",
       "concertSave",
     ])
       $(id).disabled = active;
@@ -170,29 +180,42 @@ export class Concert {
     const url = (this.url = URL.createObjectURL(blob));
     audio.onloadedmetadata = () => {
       if (this.url !== url) return;
+      clearTimeout(this.mediaTimer);
       this.next = null;
       if (next.position > 0)
         audio.currentTime = Math.min(next.position, audio.duration);
       if (next.resume) this.play();
     };
-    audio.onerror = () => {
+    const failed = () => {
       if (this.url !== url || !this.dialog.open) return;
+      const state = this.next || {
+        position: audio.currentTime,
+        resume: !audio.paused,
+      };
       // WebKit sometimes fails to read a local media URL on the first
       // attempt. Reopen the same bytes once, without mixing or posting again.
       if (retry) {
-        const state = this.next || {
-          position: audio.currentTime,
-          resume: !audio.paused,
-        };
         this.load(blob, state, false);
         return;
       }
-      this.next = null;
+      const focused = document.activeElement === audio;
+      this.unload();
+      this.blob = blob;
+      this.next = { position: state.position, resume: false };
+      audio.hidden = true;
+      $("concertRetry").hidden = false;
       this.status(
-        "지금은 미리 들을 수 없어요. 협연 WAV를 저장해 확인해 주세요.",
+        "미리 듣기를 열지 못했어요. 다시 시도하거나 협연 WAV를 저장해 주세요.",
         true,
       );
+      if (focused) $("concertRetry").focus();
     };
+    audio.onerror = failed;
+    // A local blob can stall without even raising an error. Limit the wait
+    // for metadata only. Pauses and playback buffering must not restart it.
+    this.mediaTimer = setTimeout(() => {
+      if (!audio.readyState) failed();
+    }, 4000);
     audio.src = url;
   }
 
@@ -214,6 +237,9 @@ export class Concert {
   }
 
   unload() {
+    clearTimeout(this.mediaTimer);
+    $("concertRetry").hidden = true;
+    this.player.hidden = false;
     this.blob = null;
     this.next = null;
     this.player.onloadedmetadata = null;

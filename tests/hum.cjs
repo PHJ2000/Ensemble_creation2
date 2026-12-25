@@ -2601,6 +2601,44 @@ test("workspace: a distribution can include the local studio example, without se
   assert.equal(data.readUInt16LE(34), 24);
   for (const credit of ["국립국악원", "Versilian Studios"])
     assert.ok(data.includes(Buffer.from(credit)));
+  // A stalled player can deliver neither metadata nor an error. Ignore the
+  // next two source assignments, then let the user retry the very same WAV.
+  await player.evaluate((audio) => {
+    const create = URL.createObjectURL.bind(URL);
+    const clips = (window.previewClips = []);
+    URL.createObjectURL = (blob) => {
+      if (blob.type === "audio/wav") clips.push(blob);
+      return create(blob);
+    };
+    Object.defineProperty(audio, "src", {
+      configurable: true,
+      set() {
+        if (clips.length === 2) delete this.src;
+      },
+    });
+  });
+  await p.locator("#concertLevel").press("ArrowLeft");
+  await player.focus();
+  const retry = p.locator("#concertRetry");
+  await retry.waitFor({ state: "visible", timeout: 15000 });
+  assert.ok(
+    await retry.evaluate((button) => button === document.activeElement),
+  );
+  assert.ok(await p.isEnabled("#concertSave"));
+  await retry.press("Enter");
+  await p.waitForFunction(() => {
+    const a = document.querySelector("#concertPlayer");
+    return !a.paused && a.currentTime > 0.1;
+  });
+  assert.ok(await retry.isHidden());
+  assert.ok(await player.evaluate((audio) => audio === document.activeElement));
+  assert.ok(
+    await p.evaluate(
+      () =>
+        window.previewClips.length === 3 &&
+        window.previewClips.every((b) => b === window.previewClips[0]),
+    ),
+  );
   assert.deepEqual(posts, [["wav", ["band"]]]);
   await p.click("#concertClose");
   assert.equal(await player.getAttribute("src"), null);

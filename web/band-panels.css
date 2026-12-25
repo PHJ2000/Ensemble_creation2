@@ -741,10 +741,14 @@ body:has(#bandDialog[open] #bandLesson:not([hidden]))
   font-variant-numeric: tabular-nums;
 }
 #concertPlayer,
+#concertRetry,
 #concertLevel {
-  display: block;
   width: 100%;
   margin: 10px 0;
+}
+#concertPlayer,
+#concertLevel {
+  display: block;
 }
 #concertLevel {
   min-height: 26px;
