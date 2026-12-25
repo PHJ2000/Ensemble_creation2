@@ -6,16 +6,13 @@ export const tunes = {
 
 // The server returns 429 before starting work. Only retry examples,
 // analysis and previews, never file exports. Keep the request body stable.
-const previews = new Set([
+const foreground = new Set([
   ...Object.keys(tunes).map((key) => "example/" + key),
-  "play",
-  "song/play",
-  "band/play",
-  "song/check",
+  "listen",
   "band/check",
   "band/recommend",
-  "listen",
 ]);
+const previews = new Set(["play", "song/play", "band/play", "song/check"]);
 
 // Aborting fetch does not stop the local renderer. Until headers arrive,
 // keep one slot free for an edit or file open. Superseded edits waiting
@@ -62,15 +59,19 @@ export async function request(path, data, signal) {
       }
     : { signal };
   const send = path === "band/play" ? fetchBandPreview : fetch;
-  // 100 + 200 + ... + 1000 ms is a bounded 5.5-second wait even on a slow host.
+  // Another tab may close mid-render. Budget 5.5s of backoff for playback
+  // and up to 10s more for a user opening a file, example or lineup.
+  const retries = foreground.has(path) ? 20 : previews.has(path) ? 10 : 0;
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
     const res = await send("/api/hum/" + path, options);
     if (res.ok) return res;
     const message = await res.json().catch(() => ({}));
-    if (res.status !== 429 || !previews.has(path) || attempt >= 10)
+    if (res.status !== 429 || attempt >= retries)
       throw Error(message?.error || "요청을 처리하지 못했어요.");
-    await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 100));
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(1000, (attempt + 1) * 100)),
+    );
   }
 }
 

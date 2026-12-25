@@ -265,12 +265,36 @@ test("a read-only example can open when the previous preview releases its slot",
   t.mock.method(globalThis, "setTimeout", (resume) => queueMicrotask(resume));
   t.mock.method(globalThis, "fetch", async (_, options) => {
     assert.equal(options.method, undefined);
-    if (++calls === 1)
+    if (++calls <= 11)
       return { ok: false, status: 429, json: async () => ({ error: "busy" }) };
     return { ok: true };
   });
   assert.ok((await request("example/wind")).ok);
-  assert.equal(calls, 2);
+  assert.equal(calls, 12);
+});
+
+test("a busy file open has a limit and closing the tab cancels a pending retry", async (t) => {
+  const delays = [];
+  let calls = 0;
+  const abort = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return { ok: false, status: 429, json: async () => ({ error: "busy" }) };
+  });
+  t.mock.method(globalThis, "setTimeout", (resume, ms) => {
+    delays.push(ms);
+    queueMicrotask(resume);
+  });
+  await assert.rejects(request("band/check", {}), /busy/);
+  assert.equal(calls, 21);
+  assert.equal(
+    delays.reduce((a, b) => a + b, 0),
+    15500,
+  );
+  const take = request("listen", {}, abort.signal);
+  abort.abort();
+  await assert.rejects(take, { name: "AbortError" });
+  assert.equal(calls, 22);
 });
 
 test("a busy renderer retries only the current preview, using the original request body", async (t) => {
